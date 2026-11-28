@@ -82,6 +82,7 @@ export const BLOCK = Object.freeze({
   BIRCH_SAPLING: 51,
   ENCHANTING_TABLE: 52,
   POTATO: 53,
+  HOPPER: 54,
 });
 
 export const BLOCKS = {
@@ -138,6 +139,7 @@ export const BLOCKS = {
   [BLOCK.BIRCH_SAPLING]: { name: '白桦树苗', key: 'birch_sapling', tiles: [39, 39, 39, 39, 39, 39], color: '#6f9b52', hardness: 0.05, solid: false },
   [BLOCK.ENCHANTING_TABLE]: { name: '附魔台', key: 'enchanting_table', tiles: [40, 40, 40, 40, 40, 40], color: '#6d3f8f', hardness: 2.5, tool: 'pickaxe', tier: 1, interactive: true },
   [BLOCK.POTATO]: { name: '马铃薯', key: 'potato', item: false, solid: false, transparent: true, tiles: [27, 27, 27, 27, 27, 27], color: '#b8945c', hardness: 0.05 },
+  [BLOCK.HOPPER]: { name: '漏斗', key: 'hopper', tiles: [41, 41, 41, 41, 41, 41], color: '#5d6669', hardness: 2.4, tool: 'pickaxe', tier: 1, interactive: true },
 };
 
 function isSaplingBlock(id) {
@@ -629,6 +631,16 @@ export function createAtlasTexture() {
     ctx.fillStyle = '#c792ff';
     ctx.fillRect(14, 14, 4, 4);
   });
+  tile(41, () => {
+    noisyFill(ctx, 0, 0, '#5d6669', 0.12, 41, 24);
+    ctx.fillStyle = '#252c2e';
+    ctx.fillRect(5, 5, 22, 22);
+    ctx.fillStyle = '#899397';
+    ctx.fillRect(7, 7, 18, 4);
+    ctx.fillRect(7, 21, 18, 4);
+    ctx.fillStyle = '#4b5457';
+    ctx.fillRect(10, 13, 12, 6);
+  });
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -765,8 +777,10 @@ export class VoxelWorld {
       ], BLOCKS[id].tiles[0])));
     }
     this.trapdoorGeometry = this.createBoxShapeGeometry([[0, 0.0625, 0, 1, 0.125, 1]], 10);
+    this.hopperMarkerGeometry = new THREE.BoxGeometry(0.12, 0.045, 0.46);
+    this.hopperMarkerMaterial = new THREE.MeshLambertMaterial({ color: '#20282a' });
     this.sharedGeometries = new Set([
-      this.decorationGeometry, this.doorGeometry, this.ladderGeometry, this.fenceGeometry, this.fenceGateGeometry, this.trapdoorGeometry,
+      this.decorationGeometry, this.doorGeometry, this.ladderGeometry, this.fenceGeometry, this.fenceGateGeometry, this.trapdoorGeometry, this.hopperMarkerGeometry,
       ...this.slabGeometries.values(), ...this.stairsGeometries.values().flatMap((list) => list),
     ]);
     this.villagerGroup = new THREE.Group();
@@ -1653,7 +1667,7 @@ export class VoxelWorld {
     this.setRawBlock(x, y, z, id);
     this.syncDoorState(x, y, z, id);
     const stateKey = `${x},${y},${z}`;
-    if ([BLOCK.FENCE_GATE, BLOCK.STAIRS, BLOCK.TRAPDOOR].includes(id) || BLOCKS[id]?.shape === 'stairs') {
+    if ([BLOCK.FENCE_GATE, BLOCK.STAIRS, BLOCK.TRAPDOOR, BLOCK.HOPPER].includes(id) || BLOCKS[id]?.shape === 'stairs') {
       if (options.blockState) this.blockStates.set(stateKey, { facing: (options.blockState.facing || 0) & 3, open: options.blockState.open === true });
       else if (!this.blockStates.has(stateKey)) this.blockStates.set(stateKey, { facing: Math.floor(hash2(x, z, this.seed + 920) * 4), open: false });
     } else this.blockStates.delete(stateKey);
@@ -2261,6 +2275,7 @@ export class VoxelWorld {
     const placements = [[], [], [], [], [], [], [], []];
     const doors = [];
     const ladders = [];
+    const hoppers = [];
     const shapes = [];
     const startX = cx * CHUNK_SIZE;
     const startZ = cz * CHUNK_SIZE;
@@ -2276,6 +2291,10 @@ export class VoxelWorld {
           }
           if (id === BLOCK.LADDER) {
             ladders.push({ x, y: cropY, z });
+            continue;
+          }
+          if (id === BLOCK.HOPPER) {
+            hoppers.push({ x, y: cropY, z, state: this.getBlockState(x, cropY, z) });
             continue;
           }
           if (BLOCKS[id]?.shape) {
@@ -2335,6 +2354,12 @@ export class VoxelWorld {
       mesh.rotation.y = pose.rotation;
       mesh.receiveShadow = true;
       mesh.userData.block = { x, y, z, id: BLOCK.LADDER };
+      group.add(mesh);
+    }
+    for (const { x, y, z, state } of hoppers) {
+      const mesh = new THREE.Mesh(this.hopperMarkerGeometry, this.hopperMarkerMaterial);
+      mesh.position.set(x + 0.5, y + 1.025, z + 0.5);
+      mesh.rotation.y = state.facing * Math.PI / 2;
       group.add(mesh);
     }
     for (const { x, y, z, id, state } of shapes) {
@@ -2857,7 +2882,7 @@ export class VoxelWorld {
         const [x, y, z, facing, open] = entry;
         if (![x, y, z, facing].every(Number.isInteger) || facing < 0 || facing > 3 || typeof open !== 'boolean' || !this.inBounds(x, y, z)) continue;
         const id = this.edits.get(`${x},${y},${z}`);
-        if (id !== undefined && ![BLOCK.FENCE_GATE, BLOCK.STAIRS, BLOCK.TRAPDOOR].includes(id) && BLOCKS[id]?.shape !== 'stairs') continue;
+        if (id !== undefined && ![BLOCK.FENCE_GATE, BLOCK.STAIRS, BLOCK.TRAPDOOR, BLOCK.HOPPER].includes(id) && BLOCKS[id]?.shape !== 'stairs') continue;
         this.blockStates.set(`${x},${y},${z}`, { facing, open });
       }
     }

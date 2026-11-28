@@ -198,6 +198,7 @@ export const RECIPES = [
   { id: 'iron_hoe', name: '铁锄', size: 3, pattern: ['II', ' S', ' S'], key: { I: 'iron_ingot', S: 'stick' }, result: { id: 'iron_hoe', count: 1 } },
   { id: 'furnace', name: '熔炉', size: 3, pattern: ['CCC', 'C C', 'CCC'], key: { C: 'cobblestone' }, result: { id: 'furnace', count: 1 } },
   { id: 'chest', name: '箱子', size: 3, pattern: ['PPP', 'P P', 'PPP'], key: { P: 'planks' }, result: { id: 'chest', count: 1 } },
+  { id: 'hopper', name: '漏斗', size: 3, pattern: ['III', 'ICI', ' I '], key: { I: 'iron_ingot', C: 'chest' }, result: { id: 'hopper', count: 1 } },
   { id: 'bed', name: '简易床', size: 3, pattern: ['PPP', 'SSS'], key: { P: 'planks', S: 'stick' }, result: { id: 'bed', count: 1 } },
   { id: 'wool_bed', name: '羊毛床', size: 3, pattern: ['WWW', 'PPP'], key: { W: 'wool', P: 'planks' }, result: { id: 'bed', count: 1 } },
   { id: 'fence', name: '橡木栅栏', size: 3, pattern: ['PSP', 'PSP'], key: { P: 'planks', S: 'stick' }, result: { id: 'fence', count: 3 } },

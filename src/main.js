@@ -8,6 +8,7 @@ import { MonsterManager, MONSTER } from './monsters.js';
 import { SheepManager, SHEEP, ChickenManager, CHICKEN, CowManager, COW } from './animals.js';
 import { ArrowManager } from './projectiles.js';
 import { BoatManager } from './boats.js';
+import { createHopperState, sanitizeHopperState, updateHoppers } from './hoppers.js';
 import { createFishingState, castFishing, updateFishing, reelFishing } from './fishing.js';
 import { VILLAGE_QUEST, REBUILD_QUEST_ID, QUEST_DEFINITIONS, REBUILD_OPTIONS, getActiveQuest, getVillageMineEntrance, getVillageQuestVillage, getVillageQuestStatus, getVillageQuestObjective, acceptVillageQuest, completeVillageQuest, advanceVillageQuest, useExistingIronIngot, chooseVillageRebuild, addQuestLog } from './quest.js';
 import { loadWorldLibrary, getWorldSave, saveWorld, createWorldSlot, deleteWorldSlot, setLastPlayedWorld, WorldSaveConflictError, WorldSaveDeletedError } from './saves.js';
@@ -50,6 +51,7 @@ const ui = {
   worldCount: $('#world-count'),
   hotbar: $('#hotbar'),
   inventoryGrid: $('#inventory-grid'),
+  hopperGrid: $('#hopper-grid'),
   craftGrid: $('#craft-grid'),
   craftOutput: $('#craft-output'),
   recipeList: $('#recipe-list'),
@@ -60,6 +62,11 @@ const ui = {
   enchant: $('#enchant-screen'),
   enchantItem: $('#enchant-item'),
   enchantOptions: $('#enchant-options'),
+  anvil: $('#anvil-screen'),
+  anvilBook: $('#anvil-book'),
+  anvilTargets: $('#anvil-targets'),
+  anvilPreview: $('#anvil-preview'),
+  anvilConfirm: $('#confirm-anvil-enchant-btn'),
   tooltip: $('#tooltip'),
   importFile: $('#import-file'),
 };
@@ -94,6 +101,8 @@ const state = {
   activeFurnaceKey: null,
   activeFurnace: null,
   chests: new Map(),
+  hoppers: new Map(),
+  activeHopperKey: null,
   activeChestKey: null,
   respawn: null,
   exploration: createExplorationState(),
@@ -102,6 +111,7 @@ const state = {
   fishing: createFishingState(),
   fishingPosition: new THREE.Vector3(),
   activeTraderKey: null,
+  anvil: null,
   timeOfDay: 0.34,
   day: 1,
   saveDirty: false,
@@ -491,7 +501,10 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
   state.activeFurnace = null;
   state.activeFurnaceKey = null;
   state.chests.clear();
+  state.hoppers.clear();
+  state.activeHopperKey = null;
   state.activeChestKey = null;
+  state.anvil = null;
   state.respawn = null;
   state.activeTraderKey = null;
   state.craftSlots.fill(null);
@@ -523,6 +536,11 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
     if (Array.isArray(save.chests)) {
       save.chests.forEach(([key, data]) => {
         if (typeof key === 'string') state.chests.set(key, sanitizeChestState(data));
+      });
+    }
+    if (Array.isArray(save.hoppers)) {
+      save.hoppers.forEach(([key, data]) => {
+        if (typeof key === 'string') state.hoppers.set(key, sanitizeHopperState(data));
       });
     }
     const respawn = save.respawn;
@@ -1314,6 +1332,10 @@ function chestKeyForBlock(x, y, z) {
     : `${x},${y},${z}`;
 }
 
+function canHopperUseChest(key, x, y, z) {
+  return key !== 'public:warehouse' && !state.world.getRuinChestId(x, y, z);
+}
+
 function breakBlock() {
   const target = state.target;
   if (target?.type !== 'block') return;
@@ -1399,6 +1421,16 @@ function breakBlock() {
     }
     state.chests.delete(key);
     if (state.activeChestKey === key && state.modal === 'chest') closeModal();
+  } else if (target.id === BLOCK.HOPPER) {
+    const key = `${target.x},${target.y},${target.z}`;
+    const hopper = state.hoppers.get(key);
+    if (hopper) {
+      for (const stack of hopper.slots) {
+        if (stack) spillItemStack(stack.id, stack.count, target.x, target.y, target.z, stack.durability, stack.enchantments);
+      }
+    }
+    state.hoppers.delete(key);
+    if (state.activeHopperKey === key && state.modal === 'hopper') closeModal();
   }
   state.mineProgress = 0;
   state.mineTargetKey = '';
@@ -1463,6 +1495,7 @@ function placeBlock() {
       return;
     }
   } else if (!state.world.setBlock(x, y, z, item.blockId, { blockState: shapeState })) return;
+  if (item.blockId === BLOCK.HOPPER) state.hoppers.set(`${x},${y},${z}`, createHopperState(shapeState.facing));
   if (state.mode !== 'creative') state.inventory.consumeSelected();
   spawnParticles(x, y, z, item.color, 5);
   playSound('place');
@@ -1773,6 +1806,20 @@ function interactBlock() {
   if (state.target.id === BLOCK.CRAFTING_TABLE) openInventory(3);
   else if (state.target.id === BLOCK.FURNACE) openFurnace(state.target.x, state.target.y, state.target.z);
   else if (state.target.id === BLOCK.CHEST) openChest(state.target.x, state.target.y, state.target.z);
+  else if (state.target.id === BLOCK.HOPPER) {
+    if (keys.has('ShiftLeft') || keys.has('ShiftRight')) {
+      const key = `${state.target.x},${state.target.y},${state.target.z}`;
+      const hopper = state.hoppers.get(key);
+      if (!hopper) return true;
+      const facing = (hopper.facing + 1) % 4;
+      hopper.facing = facing;
+      state.world.getBlockState(state.target.x, state.target.y, state.target.z).facing = facing;
+      state.world.rebuildChunksAroundBlock(state.target.x, state.target.z);
+      state.saveDirty = true;
+      playSound('place');
+      toast('漏斗朝向已旋转');
+    } else openHopper(state.target.x, state.target.y, state.target.z);
+  }
   else if (state.target.id === BLOCK.BED) sleepInBed(state.target);
   else if (state.target.id === BLOCK.DOOR) toggleDoor(state.target.x, state.target.y, state.target.z);
   else if (state.target.id === BLOCK.FENCE_GATE) {
@@ -1787,25 +1834,7 @@ function interactBlock() {
   else if (state.target.id === BLOCK.ANVIL) {
     const stack = state.inventory.slots[state.inventory.selected];
     if (stack?.id === 'enchanted_book') {
-      const target = [...state.inventory.slots, state.inventory.offhand, ...state.inventory.armor]
-        .find((item) => item && item !== stack && getEnchantBookUpgrade(item, stack));
-      const upgrade = target ? getEnchantBookUpgrade(target, stack) : null;
-      if (!upgrade) {
-        toast('背包中没有可应用这本书附魔的装备，或装备已有同级/更高附魔');
-        return true;
-      }
-      const cost = 3 + upgrade.level;
-      if (getPlayerLevel(state.survival.xp) < cost) {
-        toast(`应用附魔需要 ${cost} 级玩家经验`);
-        return true;
-      }
-      applyEnchantBook(target, stack);
-      spendPlayerLevels(state.survival, cost);
-      state.inventory.consumeSelected();
-      state.saveDirty = true;
-      toast(`${ITEMS[target.id].name}获得${ENCHANTMENTS[upgrade.id].name} ${upgrade.level}`);
-      playSound('pickup');
-      refreshHotbar();
+      openAnvilEnchant();
       return true;
     }
     const upgrades = { stone_pickaxe: 'iron_pickaxe', stone_axe: 'iron_axe', stone_shovel: 'iron_shovel', stone_hoe: 'iron_hoe' };
@@ -2310,11 +2339,12 @@ function killPlayer(reason = '你倒在了荒野中') {
   state.ridingBoat = null;
   boatManager.occupiedId = null;
   state.fishing = createFishingState();
+  state.anvil = null;
   bobberMesh.visible = false;
   fishingLine.visible = false;
   state.modal = 'death';
   state.paused = false;
-  ['inventory-screen', 'trade-screen', 'quest-log-screen', 'map-screen', 'enchant-screen', 'help-screen', 'pause-screen'].forEach((id) => $(`#${id}`).classList.add('hidden'));
+  ['inventory-screen', 'trade-screen', 'quest-log-screen', 'map-screen', 'enchant-screen', 'anvil-screen', 'help-screen', 'pause-screen'].forEach((id) => $(`#${id}`).classList.add('hidden'));
   ui.death.classList.remove('hidden');
   $('#death-reason').textContent = reason;
   $('#death-respawn-info').textContent = `全部物品已掉落在 ${Math.floor(player.position.x)}, ${Math.floor(player.position.y)}, ${Math.floor(player.position.z)}。重生后可返回拾取。`;
@@ -2425,6 +2455,118 @@ function openChest(x, y, z, forceStorage = false) {
   ui.inventory.classList.remove('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
   renderInventory();
+}
+
+function openHopper(x, y, z) {
+  if (!state.gameStarted || state.paused) return;
+  const key = `${x},${y},${z}`;
+  if (!state.hoppers.has(key)) state.hoppers.set(key, createHopperState(state.world.getBlockState(x, y, z).facing));
+  state.activeHopperKey = key;
+  state.modal = 'hopper';
+  state.mining = false;
+  ui.inventory.classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+  renderInventory();
+}
+
+function anvilEquipmentSlots() {
+  return [
+    ...state.inventory.slots.map((stack, index) => ({ stack, container: 'inventory', index, location: `背包 ${index + 1}` })),
+    ...state.inventory.armor.map((stack, index) => ({ stack, container: 'armor', index, location: ['头盔', '胸甲', '护腿', '靴子'][index] })),
+    { stack: state.inventory.offhand, container: 'offhand', index: 0, location: '副手' },
+  ].filter(({ stack }) => stack && ITEMS[stack.id]?.durability);
+}
+
+function anvilTargetStack(target) {
+  if (!target) return null;
+  if (target.container === 'inventory') return state.inventory.slots[target.index] || null;
+  if (target.container === 'armor') return state.inventory.armor[target.index] || null;
+  if (target.container === 'offhand') return state.inventory.offhand;
+  return null;
+}
+
+function anvilEnchantSummary(stack) {
+  return Object.entries(stack?.enchantments || {}).map(([id, level]) => `${ENCHANTMENTS[id]?.name || id} ${level}`).join(' · ') || '无附魔';
+}
+
+function openAnvilEnchant() {
+  if (!state.gameStarted || state.paused) return;
+  const book = state.inventory.slots[state.inventory.selected];
+  if (book?.id !== 'enchanted_book') return;
+  state.anvil = { bookSlot: state.inventory.selected, bookStack: book, target: null, targetStack: null };
+  state.modal = 'anvil';
+  state.mining = false;
+  ui.anvil.classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+  renderAnvilEnchant();
+}
+
+function renderAnvilEnchant() {
+  const session = state.anvil;
+  const book = session ? state.inventory.slots[session.bookSlot] : null;
+  if (!session || book?.id !== 'enchanted_book') return;
+  const bookEnchants = Object.entries(book.enchantments || {}).map(([id, level]) => `${ENCHANTMENTS[id]?.name || id} ${level}`).join(' · ');
+  ui.anvilBook.innerHTML = `<img src="${getItemIcon(book.id)}" alt=""><div><strong>附魔书</strong><span>${bookEnchants}</span></div>`;
+  ui.anvilTargets.innerHTML = anvilEquipmentSlots().map(({ stack, container, index, location }) => {
+    const upgrade = getEnchantBookUpgrade(stack, book);
+    const selected = session.target?.container === container && session.target.index === index;
+    const incompatible = !upgrade && !Object.entries(book.enchantments || {}).some(([id]) => canEnchantStack(stack, id));
+    const status = upgrade ? `可附魔 · ${ENCHANTMENTS[upgrade.id].name} ${upgrade.level}` : incompatible ? '附魔不兼容' : '已有同级或更高附魔';
+    return `<button class="anvil-target${selected ? ' selected' : ''}" data-anvil-container="${container}" data-anvil-index="${index}"${upgrade ? '' : ' disabled'}>
+      <img src="${getItemIcon(stack.id)}" alt=""><span><strong>${ITEMS[stack.id].name}</strong><small>${location} · ${anvilEnchantSummary(stack)}</small></span><b>${status}</b>
+    </button>`;
+  }).join('') || '<p class="help-note">背包、副手和装备槽中没有可附魔的装备。</p>';
+  const target = anvilTargetStack(session.target);
+  const targetChanged = session.target && target !== session.targetStack;
+  const upgrade = target && !targetChanged ? getEnchantBookUpgrade(target, book) : null;
+  const cost = upgrade ? 3 + upgrade.level : null;
+  const levels = getPlayerLevel(state.survival.xp);
+  ui.anvilConfirm.disabled = !upgrade || levels < cost;
+  if (!target) ui.anvilPreview.innerHTML = '<strong>请选择一件装备</strong><span>选择后预览附魔结果和所需等级。</span>';
+  else if (!upgrade) ui.anvilPreview.innerHTML = `<strong>${ITEMS[target.id].name}无法应用这本书</strong><span>附魔不兼容，或已有同级 / 更高等级。</span>`;
+  else {
+    const result = { ...target.enchantments, [upgrade.id]: upgrade.level };
+    ui.anvilPreview.innerHTML = `<strong>${ITEMS[target.id].name} · ${ENCHANTMENTS[upgrade.id].name} ${upgrade.level}</strong><span>当前：${anvilEnchantSummary(target)}</span><span>结果：${anvilEnchantSummary({ enchantments: result })}</span><b class="${levels < cost ? 'missing' : ''}">消耗 ${cost} 级 · 当前 ${levels} 级</b>`;
+  }
+}
+
+function selectAnvilTarget(container, index) {
+  if (state.modal !== 'anvil' || !state.anvil) return;
+  const book = state.inventory.slots[state.anvil.bookSlot];
+  const target = anvilTargetStack({ container, index });
+  if (book?.id !== 'enchanted_book' || !getEnchantBookUpgrade(target, book)) return;
+  state.anvil.target = { container, index };
+  state.anvil.targetStack = target;
+  renderAnvilEnchant();
+}
+
+function confirmAnvilEnchant() {
+  const session = state.anvil;
+  if (state.modal !== 'anvil' || !session) return;
+  const book = state.inventory.selected === session.bookSlot ? state.inventory.slots[session.bookSlot] : null;
+  const target = anvilTargetStack(session.target);
+  const upgrade = book === session.bookStack && book?.id === 'enchanted_book' && target === session.targetStack && target
+    ? getEnchantBookUpgrade(target, book)
+    : null;
+  if (!upgrade) {
+    toast('附魔书或目标装备已变化，请重新选择');
+    renderAnvilEnchant();
+    return;
+  }
+  const cost = 3 + upgrade.level;
+  if (getPlayerLevel(state.survival.xp) < cost) {
+    toast(`应用附魔需要 ${cost} 级玩家经验`);
+    renderAnvilEnchant();
+    return;
+  }
+  applyEnchantBook(target, book);
+  spendPlayerLevels(state.survival, cost);
+  state.inventory.consumeSelected();
+  state.saveDirty = true;
+  toast(`${ITEMS[target.id].name}获得${ENCHANTMENTS[upgrade.id].name} ${upgrade.level}`);
+  playSound('pickup');
+  refreshHotbar();
+  closeModal();
 }
 
 function activeTradeState() {
@@ -2747,6 +2889,14 @@ function handleTradeClick(event) {
 
 function closeModal() {
   if (!state.modal || state.survival.dead) return;
+  if (state.modal === 'anvil') {
+    state.modal = null;
+    state.anvil = null;
+    ui.anvil.classList.add('hidden');
+    setPointerLockFailed(state.pointerLockFailed);
+    requestPointerLock();
+    return;
+  }
   if (state.modal === 'enchant') {
     state.modal = null;
     ui.enchant.classList.add('hidden');
@@ -2782,6 +2932,7 @@ function closeModal() {
   state.activeFurnace = null;
   state.activeFurnaceKey = null;
   state.activeChestKey = null;
+  state.activeHopperKey = null;
   state.activeTraderKey = null;
   ui.inventory.classList.add('hidden');
   ui.trade.classList.add('hidden');
@@ -2856,11 +3007,13 @@ function currentCraftResult() {
 function renderInventory() {
   const furnaceMode = state.modal === 'furnace';
   const chestMode = state.modal === 'chest';
-  $('#inventory-title').textContent = furnaceMode ? '熔炉' : chestMode ? (state.activeChestKey === 'public:warehouse' ? '村庄公共仓库' : '箱子') : state.craftSize === 3 ? '工作台' : '背包';
-  $('#craft-context').textContent = furnaceMode ? '烧炼 · 燃料 · 产物' : chestMode ? '27 格储物 · 与世界一同保存' : `${state.craftSize === 3 ? '工作台' : '便携合成'} · ${state.craftSize} × ${state.craftSize}`;
-  $('#crafting-section').classList.toggle('hidden', furnaceMode || chestMode);
+  const hopperMode = state.modal === 'hopper';
+  $('#inventory-title').textContent = furnaceMode ? '熔炉' : chestMode ? (state.activeChestKey === 'public:warehouse' ? '村庄公共仓库' : '箱子') : hopperMode ? '漏斗' : state.craftSize === 3 ? '工作台' : '背包';
+  $('#craft-context').textContent = furnaceMode ? '烧炼 · 燃料 · 产物' : chestMode ? '27 格储物 · 与世界一同保存' : hopperMode ? '5 格缓冲 · 每次传输一件' : `${state.craftSize === 3 ? '工作台' : '便携合成'} · ${state.craftSize} × ${state.craftSize}`;
+  $('#crafting-section').classList.toggle('hidden', furnaceMode || chestMode || hopperMode);
   $('#furnace-section').classList.toggle('hidden', !furnaceMode);
   $('#chest-section').classList.toggle('hidden', !chestMode);
+  $('#hopper-section').classList.toggle('hidden', !hopperMode);
   ui.craftGrid.style.gridTemplateColumns = `repeat(${state.craftSize}, 50px)`;
   ui.craftGrid.innerHTML = Array.from({ length: state.craftSize * state.craftSize }, (_, index) => slotMarkup(state.craftSlots[index], { container: 'craft', index })).join('');
   const output = currentCraftResult();
@@ -2869,6 +3022,7 @@ function renderInventory() {
     const chest = state.chests.get(state.activeChestKey) || Array(27).fill(null);
     $('#chest-grid').innerHTML = chest.map((stack, index) => slotMarkup(stack, { container: 'chest', index })).join('');
   }
+  if (hopperMode) renderHopper();
   ui.inventoryGrid.innerHTML = state.inventory.slots.map((stack, index) => slotMarkup(stack, { container: 'inventory', index, number: index < 9 })).join('');
   ui.armorGrid.innerHTML = state.inventory.armor.map((stack, index) => slotMarkup(stack, { container: 'armor', index, label: ['头盔', '胸甲', '护腿', '靴子'][index] })).join('');
   $('#offhand-slot').innerHTML = slotMarkup(state.inventory.offhand, { container: 'offhand', label: '副手' });
@@ -2884,6 +3038,12 @@ function renderInventory() {
   $('#fill-recipe-btn').textContent = state.mode === 'creative' ? '获取材料' : '自动填入配方';
   if (furnaceMode) renderFurnace();
   else renderRecipeBook();
+}
+
+function renderHopper() {
+  const hopper = state.hoppers.get(state.activeHopperKey);
+  if (!hopper) return;
+  ui.hopperGrid.innerHTML = hopper.slots.map((stack, index) => slotMarkup(stack, { container: 'hopper', index, label: `漏斗 ${index + 1}` })).join('');
 }
 
 function renderFurnace() {
@@ -2928,10 +3088,11 @@ function tickFurnaceWithRefresh(furnace, delta) {
 
 function renderRecipeBook() {
   if (state.modal === 'furnace') return;
-  if (state.modal === 'chest') {
+  if (state.modal === 'chest' || state.modal === 'hopper') {
+    const hopperMode = state.modal === 'hopper';
     ui.recipeBook.innerHTML = `
-      <div class="section-label"><span>储物提示</span><small>27 格</small></div>
-      <div class="recipe-detail"><div class="recipe-detail-inner"><h3>世界储物</h3><p>左键点击可整组拿取或放下，右键可拿取一半、分放一个。箱子内容会随世界一起保存。</p><p>村庄仓库使用公共存储，所有村民交易窗口都能打开同一份储物。</p></div></div>`;
+      <div class="section-label"><span>${hopperMode ? '漏斗自动化' : '储物提示'}</span><small>${hopperMode ? '上方取料 · 下方输出' : '27 格'}</small></div>
+      <div class="recipe-detail"><div class="recipe-detail-inner"><h3>${hopperMode ? '自动烧炼' : '世界储物'}</h3><p>${hopperMode ? '把原料箱放在漏斗上方，熔炉放在下方；熔炉上方再放漏斗，成品箱放在最下方。每 0.25 秒传输一件，燃料需要手动添加。按住 Shift 右键可旋转横向输出方向。目标满载或任一端区块卸载时暂停。' : '左键点击可整组拿取或放下，右键可拿取一半、分放一个。箱子内容会随世界一起保存。'}</p><p>${hopperMode ? '漏斗只会向熔炉输入可烧炼物，只会从熔炉取出产物，不会自动抽取燃料。' : '村庄仓库使用公共存储，所有村民交易窗口都能打开同一份储物。'}</p></div></div>`;
     return;
   }
   if (state.mode === 'creative') {
@@ -3106,6 +3267,7 @@ function getSlotStack(container, index) {
   if (container === 'furnace') return state.activeFurnace?.slots[index] || null;
   if (container === 'furnace-output') return state.activeFurnace?.slots[index] || null;
   if (container === 'chest') return state.chests.get(state.activeChestKey)?.[index] || null;
+  if (container === 'hopper') return state.hoppers.get(state.activeHopperKey)?.slots[index] || null;
   return null;
 }
 
@@ -3119,6 +3281,9 @@ function setSlotStack(container, index, stack) {
   } else if (container === 'chest') {
     const chest = state.chests.get(state.activeChestKey);
     if (chest) chest[index] = stack;
+  } else if (container === 'hopper') {
+    const hopper = state.hoppers.get(state.activeHopperKey);
+    if (hopper) hopper.slots[index] = stack;
   }
 }
 
@@ -3264,6 +3429,7 @@ function handleInventoryClick(event) {
     if (state.inventory.cursor && !canPlaceStack(container, index, state.inventory.cursor)) toast('这个槽位不能放入该物品', 'error');
     else transferSlot(state.activeFurnace.slots, index, event.button === 2);
   } else if (container === 'chest' && state.activeChestKey) transferSlot(state.chests.get(state.activeChestKey), index, event.button === 2);
+  else if (container === 'hopper' && state.activeHopperKey) transferSlot(state.hoppers.get(state.activeHopperKey).slots, index, event.button === 2);
   state.saveDirty = true;
   renderInventory();
   refreshHotbar();
@@ -3327,6 +3493,7 @@ function serializeSave() {
     day: state.day,
     furnaces: [...state.furnaces.entries()].map(([key, furnace]) => [key, { ...furnace, slots: furnace.slots.map((stack) => stack ? { ...stack } : null) }]),
     chests: [...state.chests.entries()].map(([key, slots]) => [key, slots.map((stack) => stack ? { ...stack } : null)]),
+    hoppers: [...state.hoppers.entries()].map(([key, hopper]) => [key, { ...hopper, slots: hopper.slots.map((stack) => stack ? { ...stack } : null) }]),
     respawn: state.respawn,
   };
 }
@@ -3815,6 +3982,13 @@ function bindEvents() {
     const button = event.target.closest('[data-enchant]');
     if (button) applyEnchant(button.dataset.enchant);
   });
+  $('#close-anvil-btn').addEventListener('click', closeModal);
+  $('#cancel-anvil-enchant-btn').addEventListener('click', closeModal);
+  ui.anvilConfirm.addEventListener('click', confirmAnvilEnchant);
+  ui.anvilTargets.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-anvil-container]');
+    if (button) selectAnvilTarget(button.dataset.anvilContainer, Number(button.dataset.anvilIndex));
+  });
   $('#sort-trade-inventory-btn').addEventListener('click', () => {
     state.inventory.sort();
     state.saveDirty = true;
@@ -4058,6 +4232,16 @@ function animate() {
   updateMining(delta);
   updateParticles(delta);
   updateItemDrops(delta);
+  if (state.world && !state.paused && !state.survival.dead) {
+    const moved = updateHoppers(delta, state.world, state.hoppers, state.furnaces, state.chests, {
+      chestKeyForBlock,
+      canUseChest: canHopperUseChest,
+    });
+    if (moved) {
+      state.saveDirty = true;
+      if (state.modal === 'hopper') renderHopper();
+    }
+  }
   if (!state.paused && !state.modal && !state.survival.dead) {
     if (state.world?.updateCrops(delta)) state.saveDirty = true;
     if (state.world?.updateCane(delta)) state.saveDirty = true;

@@ -77,7 +77,8 @@ assert.equal(matchRecipe(grid(3, [[0, 'paper'], [1, 'paper'], [2, 'paper'], [3, 
 assert.equal(matchRecipe(grid(3, [[0, 'planks'], [2, 'planks'], [3, 'planks'], [4, 'planks'], [5, 'planks']]), 3)?.id, 'boat');
 assert.equal(matchRecipe(grid(3, [[1, 'stick'], [3, 'stick'], [4, 'string'], [6, 'string']]), 3)?.id, 'fishing_rod');
 assert.equal(matchRecipe(grid(3, [[0, 'cobblestone'], [3, 'cobblestone'], [4, 'cobblestone'], [6, 'cobblestone'], [7, 'cobblestone'], [8, 'cobblestone']]), 3)?.id, 'cobblestone_stairs');
-assert.equal(RECIPES.length, 69);
+assert.equal(matchRecipe(grid(3, [[0, 'iron_ingot'], [1, 'iron_ingot'], [2, 'iron_ingot'], [3, 'iron_ingot'], [4, 'chest'], [5, 'iron_ingot'], [7, 'iron_ingot']]), 3)?.id, 'hopper');
+assert.equal(RECIPES.length, 70);
 assert.equal(ITEMS.wooden_hoe.tool, 'hoe');
 assert.equal(ITEMS.stone_hoe.tool, 'hoe');
 assert.equal(ITEMS.iron_hoe.unlock, undefined);

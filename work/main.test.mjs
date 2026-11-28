@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { createFurnaceState, tickFurnace, ITEMS, matchRecipe, recipeRequirements, consumeRecipeItems, enchantmentField, ENCHANTMENTS, getEnchantBookUpgrade, applyEnchantBook } from '../src/items.js';
+import { createFurnaceState, tickFurnace, ITEMS, matchRecipe, recipeRequirements, consumeRecipeItems, enchantmentField, ENCHANTMENTS, canEnchantStack, getEnchantBookUpgrade, applyEnchantBook } from '../src/items.js';
 import { createFishingState } from '../src/fishing.js';
 
 function damageTestStack(stack) {
@@ -12,7 +12,7 @@ function damageTestStack(stack) {
   if (this.armor) this.armor = this.armor.map((entry) => entry === stack ? null : entry);
   return true;
 }
-import { createSurvivalState, eatFood, healSurvival } from '../src/survival.js';
+import { createSurvivalState, eatFood, healSurvival, getPlayerLevel, spendPlayerLevels } from '../src/survival.js';
 import { BLOCK } from '../src/world.js';
 
 const source = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -86,7 +86,8 @@ assert.match(source, /getRuinChestId\(x, y, z\)[\s\S]*?claimedRuins\.includes\(r
 assert.match(source, /function applyEnchant\(id\) \{\s*const stack = state\.inventory\.heldStack\(\);/, 'enchanting mutates the actual held stack instead of the shared item definition');
 assert.doesNotMatch(source, /\[BLOCK\.IRON_ORE\]: 5/, 'iron ore no longer grants repeatable mining experience');
 assert.match(source, /smelted === 'iron_ingot'\) \{\s*grantPlayerXp\(5\)/, 'iron experience is granted when a furnace produces an ingot');
-assert.match(source, /stack\?\.id === 'enchanted_book'[\s\S]*?applyEnchantBook\(target, stack\)/, 'anvils apply enchanted books to compatible equipment');
+assert.match(source, /stack\?\.id === 'enchanted_book'[\s\S]*?openAnvilEnchant\(\)/, 'anvils open manual target selection for enchanted books');
+assert.doesNotMatch(source, /\.find\(\(item\) => item && item !== stack && getEnchantBookUpgrade/, 'anvils no longer choose the first compatible equipment automatically');
 assert.match(source, /BLOCK\.ENCHANTING_TABLE\) openEnchant\(\)/, 'enchanting tables open the enchantment interface');
 assert.match(source, /getEnchantLevel\(held, 'efficiency'\)/, 'efficiency enchants affect mining speed');
 assert.match(source, /inventory\.damageStack\(stack\)/, 'tool durability uses the unbreaking-aware damage path');
@@ -390,6 +391,10 @@ assert.match(source, /function isRecipeUnlocked\(recipe\)[\s\S]*?facility\?\.typ
 assert.match(source, /BLOCK\.ANVIL[\s\S]*?upgrade|state\.target\.id === BLOCK\.ANVIL[\s\S]*?iron_ingot/, 'anvils convert stone tools using iron ingots');
 const interactSection = source.slice(source.indexOf('function interactBlock'), source.indexOf('function pickBlock'));
 const anvilState = {
+  gameStarted: true,
+  paused: false,
+  modal: null,
+  anvil: null,
   target: { type: 'block', id: 30 },
   survival: { xp: 50 },
   inventory: {
@@ -419,7 +424,8 @@ const anvilState = {
   saveDirty: false,
 };
 const anvilToasts = [];
-const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'enchantmentField', 'ENCHANTMENTS', 'getPlayerLevel', 'spendPlayerLevels', 'getEnchantBookUpgrade', 'applyEnchantBook', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBucket', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'sleepInBed', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
+let anvilOpens = 0;
+const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'enchantmentField', 'ENCHANTMENTS', 'getPlayerLevel', 'spendPlayerLevels', 'getEnchantBookUpgrade', 'applyEnchantBook', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBucket', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'keys', 'openHopper', 'openAnvilEnchant', 'sleepInBed', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
   anvilState,
   { ANVIL: 30 },
   { 30: { interactive: true } },
@@ -438,6 +444,9 @@ const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'enchant
   () => {},
   () => {},
   () => {},
+  new Set(),
+  () => {},
+  () => { anvilOpens++; },
   () => {},
   (message) => anvilToasts.push(message),
   () => {},
@@ -455,9 +464,77 @@ assert.equal(anvilState.inventory.slots[1], null, 'repair consumes exactly one d
 anvilState.inventory.slots[0] = { id: 'enchanted_book', count: 1, durability: null, enchantments: { unbreaking: 1 } };
 anvilState.inventory.slots[1] = { id: 'iron_pickaxe', count: 1, durability: 100, enchantments: { efficiency: 1 } };
 interactBlock();
-assert.equal(anvilState.inventory.slots[0], null, 'applying an enchanted book consumes the book');
-assert.equal(anvilState.inventory.slots[1].enchantments.unbreaking, 1, 'the anvil applies the book enchantment to equipment');
-assert.equal(anvilState.inventory.slots[1].enchantments.efficiency, 1, 'the anvil preserves existing equipment enchantments');
+assert.equal(anvilOpens, 1, 'using an enchanted book opens the target selector');
+assert.equal(anvilState.inventory.slots[0].id, 'enchanted_book', 'opening the selector consumes nothing');
+assert.equal(anvilState.inventory.slots[1].enchantments.unbreaking, undefined, 'opening the selector does not modify equipment');
+const anvilLogicSection = source.slice(source.indexOf('function anvilEquipmentSlots'), source.indexOf('function activeTradeState'));
+const manualAnvilState = {
+  gameStarted: true, paused: false, modal: null, anvil: null, saveDirty: false,
+  survival: { xp: 50 },
+  inventory: {
+    slots: [
+      { id: 'enchanted_book', count: 1, durability: null, enchantments: { unbreaking: 1 } },
+      { id: 'iron_pickaxe', count: 1, durability: 100, enchantments: { efficiency: 1 } },
+      { id: 'diamond_pickaxe', count: 1, durability: 77, enchantments: { efficiency: 2 } },
+    ],
+    selected: 0, offhand: null, armor: [null, null, null, null],
+    consumeSelected() { this.slots[this.selected].count--; if (this.slots[this.selected].count <= 0) this.slots[this.selected] = null; },
+  },
+};
+const manualAnvilUi = {
+  anvil: { classList: { add() {}, remove() {} } },
+  anvilBook: { innerHTML: '' }, anvilTargets: { innerHTML: '' }, anvilPreview: { innerHTML: '' }, anvilConfirm: { disabled: true },
+};
+const manualAnvilToasts = [];
+const manualAnvil = new Function('state', 'ITEMS', 'ENCHANTMENTS', 'canEnchantStack', 'getEnchantBookUpgrade', 'applyEnchantBook', 'getPlayerLevel', 'spendPlayerLevels', 'getItemIcon', 'ui', 'document', 'toast', 'playSound', 'refreshHotbar', 'closeModal', `${anvilLogicSection}; return { openAnvilEnchant, selectAnvilTarget, confirmAnvilEnchant };`)(
+  manualAnvilState, ITEMS, ENCHANTMENTS, canEnchantStack, getEnchantBookUpgrade, applyEnchantBook,
+  getPlayerLevel, spendPlayerLevels, (id) => id, manualAnvilUi, { pointerLockElement: null },
+  (message) => manualAnvilToasts.push(message), () => {}, () => {}, () => { manualAnvilState.modal = null; manualAnvilState.anvil = null; },
+);
+manualAnvil.openAnvilEnchant();
+assert.equal(manualAnvilState.modal, 'anvil');
+assert.equal(manualAnvilState.inventory.slots[0].id, 'enchanted_book', 'opening manual selection preserves the book');
+assert.equal(manualAnvilState.inventory.slots[2].enchantments.unbreaking, undefined, 'opening manual selection preserves equipment');
+manualAnvil.selectAnvilTarget('inventory', 2);
+assert.deepEqual(manualAnvilState.anvil.target, { container: 'inventory', index: 2 }, 'the player explicitly selects the intended equipment');
+manualAnvil.confirmAnvilEnchant();
+assert.equal(manualAnvilState.inventory.slots[0], null, 'confirmation consumes exactly one book');
+assert.equal(manualAnvilState.inventory.slots[2].durability, 77, 'enchanting preserves equipment durability');
+assert.equal(manualAnvilState.inventory.slots[2].enchantments.unbreaking, 1, 'the selected equipment receives the book enchantment');
+assert.equal(manualAnvilState.inventory.slots[2].enchantments.efficiency, 2, 'other enchantments remain on the selected equipment');
+assert.equal(manualAnvilState.inventory.slots[1].enchantments.unbreaking, undefined, 'unselected equipment remains unchanged');
+assert.equal(getPlayerLevel(manualAnvilState.survival.xp), 1, 'confirmation spends the previewed four levels');
+manualAnvilState.survival.xp = 50;
+manualAnvilState.inventory.slots[0] = { id: 'enchanted_book', count: 1, durability: null, enchantments: { unbreaking: 1 } };
+manualAnvilState.inventory.slots[2].enchantments = { efficiency: 2 };
+manualAnvil.openAnvilEnchant();
+manualAnvil.selectAnvilTarget('inventory', 2);
+manualAnvilState.modal = null;
+manualAnvilState.anvil = null;
+assert.equal(manualAnvilState.inventory.slots[0].id, 'enchanted_book', 'canceling selection preserves the book');
+assert.equal(manualAnvilState.inventory.slots[2].enchantments.unbreaking, undefined, 'canceling selection preserves equipment');
+assert.equal(getPlayerLevel(manualAnvilState.survival.xp), 5, 'canceling selection spends no levels');
+manualAnvilState.survival.xp = 0;
+manualAnvil.openAnvilEnchant();
+manualAnvil.selectAnvilTarget('inventory', 2);
+manualAnvil.confirmAnvilEnchant();
+assert.equal(manualAnvilState.inventory.slots[0].id, 'enchanted_book', 'insufficient levels preserve the book');
+assert.equal(manualAnvilState.inventory.slots[2].enchantments.unbreaking, undefined, 'insufficient levels preserve equipment');
+manualAnvilState.survival.xp = 50;
+manualAnvilState.inventory.slots[0].enchantments = { efficiency: 1 };
+manualAnvil.openAnvilEnchant();
+manualAnvilState.inventory.slots[2] = { id: 'iron_sword', count: 1, durability: 100 };
+manualAnvilState.anvil.target = { container: 'inventory', index: 2 };
+manualAnvilState.anvil.targetStack = manualAnvilState.inventory.slots[2];
+manualAnvil.confirmAnvilEnchant();
+assert.equal(manualAnvilState.inventory.slots[0].id, 'enchanted_book', 'an incompatible target consumes nothing');
+manualAnvilState.inventory.slots[2] = { id: 'diamond_pickaxe', count: 1, durability: 77, enchantments: { efficiency: 1 } };
+manualAnvilState.anvil.targetStack = manualAnvilState.inventory.slots[2];
+manualAnvil.confirmAnvilEnchant();
+assert.equal(manualAnvilState.inventory.slots[0].id, 'enchanted_book', 'an equal or higher enchant consumes nothing');
+manualAnvilState.inventory.slots[2] = { id: 'diamond_pickaxe', count: 1, durability: 77 };
+manualAnvil.confirmAnvilEnchant();
+assert.equal(manualAnvilState.inventory.slots[0].id, 'enchanted_book', 'a replaced target is revalidated and consumes nothing');
 const chestSection = source.slice(source.indexOf('function openChest'), source.indexOf('function activeTradeState'));
 const ruinChestState = {
   gameStarted: true, paused: false, chests: new Map(), exploration: { claimedRuins: [] }, saveDirty: false,
@@ -640,8 +717,36 @@ assert.deepEqual(spilledStacks, [['iron_ingot', 4]], 'breaking the public wareho
 assert.equal(chestBreakState.chests.has('public:warehouse'), false, 'the spilled public chest state is removed');
 assert.equal(closedChestModal, true, 'breaking the open public chest closes its inventory modal');
 
+const hopperDrops = [];
+const hopperSpills = [];
+let closedHopperModal = false;
+const hopperBreakState = {
+  mode: 'survival', target: { type: 'block', id: BLOCK.HOPPER, x: 0, y: 2, z: 0 },
+  world: { quest: { quests: {} }, setBlock() { return true; } },
+  inventory: { heldItem() { return null; }, slots: [null], selected: 0 },
+  hoppers: new Map([['0,2,0', { facing: 2, slots: [{ id: 'diamond_pickaxe', count: 1, durability: 33, enchantments: { efficiency: 1 } }], cooldown: 0 }]]),
+  activeHopperKey: '0,2,0', modal: 'hopper', mineProgress: 0, mineTargetKey: '', saveDirty: false,
+};
+const breakHopper = new Function('state', 'BLOCK', 'BLOCKS', 'REBUILD_QUEST_ID', 'canHarvestDefinition', 'spawnParticles', 'playSound', 'spawnItemDrop', 'spillItemStack', 'closeModal', 'refreshHotbar', 'updateTarget', `${chestBreakFunctions}; return breakBlock;`)(
+  hopperBreakState, { AIR: BLOCK.AIR, FURNACE: BLOCK.FURNACE, CHEST: BLOCK.CHEST, HOPPER: BLOCK.HOPPER },
+  { [BLOCK.HOPPER]: { key: 'hopper', color: '#5d6669' } }, 'village_rebuild', () => true,
+  () => {}, () => {}, (id, count) => hopperDrops.push([id, count]),
+  (id, count, x, y, z, durability, enchantments) => hopperSpills.push([id, count, durability, enchantments]),
+  () => { closedHopperModal = true; }, () => {}, () => {},
+);
+breakHopper();
+assert.deepEqual(hopperDrops, [['hopper', 1]], 'breaking a hopper drops exactly one hopper block');
+assert.deepEqual(hopperSpills, [['diamond_pickaxe', 1, 33, { efficiency: 1 }]], 'breaking a hopper spills its contents with metadata');
+assert.equal(hopperBreakState.hoppers.has('0,2,0'), false, 'the broken hopper state is removed');
+assert.equal(closedHopperModal, true, 'breaking the open hopper closes its inventory modal');
+assert.match(source, /hoppers: \[\.\.\.state\.hoppers\.entries\(\)\]/, 'hopper inventory and facing are included in v3 saves');
+assert.match(source, /save\.hoppers\.forEach[\s\S]*?sanitizeHopperState\(data\)/, 'hopper state is restored from v3 saves');
+assert.match(source, /updateHoppers\(delta, state\.world[\s\S]*?canUseChest: canHopperUseChest/, 'active worlds run hopper transfers with protected chest exclusions');
+const hopperUpdateSection = source.slice(source.indexOf('const moved = updateHoppers'), source.indexOf('if (!state.paused && !state.modal && !state.survival.dead)', source.indexOf('const moved = updateHoppers')));
+assert.doesNotMatch(hopperUpdateSection, /grantPlayerXp/, 'hopper movement never grants smelting experience');
+
 const placeSection = source.slice(source.indexOf('function blockIntersectsPlayer'), source.indexOf('function isNightTime'));
-const placementBlock = { AIR: 0, WATER: 6, STONE: 3, WHEAT: 27, DOOR: 28 };
+const placementBlock = { AIR: 0, WATER: 6, STONE: 3, WHEAT: 27, DOOR: 28, HOPPER: BLOCK.HOPPER };
 const placementBlocks = new Map([['1,10,1', placementBlock.WHEAT]]);
 const placementMessages = [];
 const placementWrites = [];
@@ -658,13 +763,15 @@ const placementState = {
     getBlock(x, y, z) { return placementBlocks.get(`${x},${y},${z}`) ?? placementBlock.AIR; },
     setBlock(x, y, z, id) { placementWrites.push([x, y, z, id]); placementBlocks.set(`${x},${y},${z}`, id); return true; },
   },
+  hoppers: new Map(),
   saveDirty: false,
 };
-const placeBlock = new Function('state', 'player', 'BLOCK', 'ITEMS', 'toast', 'spawnParticles', 'playSound', 'refreshHotbar', 'updateTarget', `${placeSection}; return placeBlock;`)(
+const placeBlock = new Function('state', 'player', 'BLOCK', 'ITEMS', 'createHopperState', 'toast', 'spawnParticles', 'playSound', 'refreshHotbar', 'updateTarget', `${placeSection}; return placeBlock;`)(
   placementState,
-  { position: new THREE.Vector3(100, 100, 100) },
+  { position: new THREE.Vector3(100, 100, 100), yaw: 0 },
   placementBlock,
-  { cobblestone: { type: 'block', blockId: 4, color: '#888888' }, door: { type: 'block', blockId: 28, color: '#9a6c3e' } },
+  { cobblestone: { type: 'block', blockId: 4, color: '#888888' }, door: { type: 'block', blockId: 28, color: '#9a6c3e' }, hopper: { type: 'block', blockId: BLOCK.HOPPER, color: '#5d6669' } },
+  (facing = 0) => ({ facing, slots: Array(5).fill(null), cooldown: 0 }),
   (message, type) => placementMessages.push([message, type]),
   () => {},
   () => {},
@@ -684,7 +791,13 @@ placeBlock();
 assert.deepEqual(placementWrites, [[1, 10, 1, 4]], 'an unoccupied placement cell still accepts the held block');
 assert.equal(placementState.inventory.slots[0].count, 1, 'a successful placement consumes one block in survival mode');
 assert.equal(placementHotbarRefreshes, 1, 'a successful placement refreshes the hotbar');
+placementBlocks.set('1,10,1', placementBlock.AIR);
+placementState.inventory.slots[0] = { id: 'hopper', count: 1, durability: null };
+placeBlock();
+assert.deepEqual(placementState.hoppers.get('1,10,1'), { facing: 0, slots: Array(5).fill(null), cooldown: 0 }, 'placing a hopper initializes its persistent five-slot state');
+placementWrites.length = 0;
 placementBlocks.set('1,10,1', placementBlock.WATER);
+placementState.inventory.slots[0] = { id: 'cobblestone', count: 1, durability: null };
 placeBlock();
 assert.deepEqual(placementWrites.at(-1), [1, 10, 1, 4], 'water remains a replaceable placement cell');
 placementWrites.length = 0;
