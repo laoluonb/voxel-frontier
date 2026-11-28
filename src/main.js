@@ -7,6 +7,8 @@ import { createSurvivalState, damageSurvival, healSurvival, eatFood, fallDamage,
 import { MonsterManager, MONSTER } from './monsters.js';
 import { SheepManager, SHEEP, ChickenManager, CHICKEN, CowManager, COW } from './animals.js';
 import { ArrowManager } from './projectiles.js';
+import { BoatManager } from './boats.js';
+import { createFishingState, castFishing, updateFishing, reelFishing } from './fishing.js';
 import { VILLAGE_QUEST, REBUILD_QUEST_ID, QUEST_DEFINITIONS, REBUILD_OPTIONS, getActiveQuest, getVillageMineEntrance, getVillageQuestVillage, getVillageQuestStatus, getVillageQuestObjective, acceptVillageQuest, completeVillageQuest, advanceVillageQuest, useExistingIronIngot, chooseVillageRebuild, addQuestLog } from './quest.js';
 import { loadWorldLibrary, getWorldSave, saveWorld, createWorldSlot, deleteWorldSlot, setLastPlayedWorld, WorldSaveConflictError, WorldSaveDeletedError } from './saves.js';
 import { createExplorationState, restoreExplorationState, recordExploredChunk, discoverNearbyRuins, buildMapView } from './exploration.js';
@@ -21,7 +23,7 @@ const smoothstep = (min, max, value) => {
 };
 const CREATIVE_BLOCKS = Object.values(ITEMS).filter((item) => item.type === 'block');
 const CREATIVE_TOOLS = Object.values(ITEMS).filter((item) => item.type === 'tool');
-const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'raw_chicken', 'cooked_chicken', 'raw_beef', 'cooked_beef', 'leather', 'book', 'feather', 'flint', 'string', 'charcoal', 'map', 'wool', 'oak_sapling', 'birch_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
+const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'raw_chicken', 'cooked_chicken', 'raw_beef', 'cooked_beef', 'raw_fish', 'cooked_fish', 'leather', 'book', 'feather', 'flint', 'string', 'charcoal', 'map', 'boat', 'wool', 'oak_sapling', 'birch_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
 const CREATIVE_EQUIPMENT = ['wooden_sword', 'stone_sword', 'iron_sword', 'diamond_sword', 'ruin_blade', 'bow', 'shield', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots', 'diamond_helmet', 'diamond_chestplate', 'diamond_leggings', 'diamond_boots'].map((id) => ITEMS[id]);
 const renderCreativeCards = (items) => items.map((item) => `<button class="recipe-card creative-card ${state.selectedCreativeItem === item.id ? 'active' : ''}" data-creative="${item.id}"><img src="${getItemIcon(item.id)}" alt=""><div><strong>${item.name}</strong><small>无限${item.type === 'tool' ? '工具' : '材料'}</small></div><span>+${Math.min(64, item.maxStack)}</span></button>`).join('');
 
@@ -96,6 +98,9 @@ const state = {
   respawn: null,
   exploration: createExplorationState(),
   exploredChunk: '',
+  ridingBoat: null,
+  fishing: createFishingState(),
+  fishingPosition: new THREE.Vector3(),
   activeTraderKey: null,
   timeOfDay: 0.34,
   day: 1,
@@ -157,6 +162,12 @@ const itemDrops = [];
 const dropGeometry = new THREE.BoxGeometry(0.3, 0.3, 0.3);
 const dropMaterials = new Map();
 const dropIconTextures = new Map();
+const bobberMesh = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), new THREE.MeshBasicMaterial({ color: '#e35b4f' }));
+bobberMesh.visible = false;
+scene.add(bobberMesh);
+const fishingLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: '#d8d2bd' }));
+fishingLine.visible = false;
+scene.add(fishingLine);
 let audioContext = null;
 let noiseBuffer = null;
 let hudTimer = 0;
@@ -301,6 +312,7 @@ const monsterManager = new MonsterManager(scene, { onDeath: dropMonsterLoot });
 const sheepManager = new SheepManager(scene, { onDeath: dropSheepLoot });
 const chickenManager = new ChickenManager(scene, { onDeath: dropChickenLoot });
 const cowManager = new CowManager(scene, { onDeath: dropCowLoot });
+const boatManager = new BoatManager(scene);
 const arrowManager = new ArrowManager(scene, {
   onRecover: (arrow) => spawnItemDrop('arrow', 1, arrow.position.x, arrow.position.y, arrow.position.z),
   onPlayerHit: (damage, source) => hurtPlayer(damage, '骸骨弓手的箭', source),
@@ -448,6 +460,11 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
   setPointerLockFailed(false);
   clearItemDrops();
   monsterManager.clear();
+  boatManager.clear();
+  state.ridingBoat = null;
+  state.fishing = createFishingState();
+  bobberMesh.visible = false;
+  fishingLine.visible = false;
   destroyWorld();
   state.seedLabel = String(seedLabel || randomSeed()).slice(0, 24);
   state.seedNumber = seedHash(state.seedLabel);
@@ -532,6 +549,7 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
   sheepManager.restore(save?.animals);
   chickenManager.restore(save?.chickens);
   cowManager.restore(save?.cows);
+  boatManager.restore(save?.boats);
   if (state.world.ensureVillageMineOre()) state.saveDirty = true;
   state.world.restoreVillageConstructionPreview();
   if (Array.isArray(save?.drops)) {
@@ -647,6 +665,11 @@ function finishBackToMenu() {
   sheepManager.clear();
   chickenManager.clear();
   cowManager.clear();
+  boatManager.clear();
+  state.ridingBoat = null;
+  state.fishing = createFishingState();
+  bobberMesh.visible = false;
+  fishingLine.visible = false;
   arrowManager.clear();
   keys.clear();
   if (document.pointerLockElement) document.exitPointerLock();
@@ -820,6 +843,23 @@ function moveVertical(amount) {
 
 function updatePlayer(delta) {
   if (!state.gameStarted || state.paused || state.modal || state.survival.dead) return;
+  if (state.ridingBoat) {
+    if (!boatManager.entities.includes(state.ridingBoat)) state.ridingBoat = null;
+    else {
+      const lookSpeed = 1.55 * delta;
+      if (keys.has('ArrowLeft')) player.yaw += lookSpeed;
+      if (keys.has('ArrowRight')) player.yaw -= lookSpeed;
+      if (keys.has('ArrowUp')) player.pitch = clamp(player.pitch + lookSpeed, -1.52, 1.52);
+      if (keys.has('ArrowDown')) player.pitch = clamp(player.pitch - lookSpeed, -1.52, 1.52);
+      player.position.copy(state.ridingBoat.position).add(new THREE.Vector3(0, 0.72, 0));
+      player.moving = keys.has('KeyW') || keys.has('KeyS') || keys.has('KeyA') || keys.has('KeyD');
+      player.grounded = true;
+      player.attackTimer = Math.max(0, player.attackTimer - delta);
+      tickSurvival(state.survival, delta, { moving: player.moving, headUnderwater: false });
+      updateCamera(delta);
+      return;
+    }
+  }
   const wasGrounded = player.grounded;
   player.attackTimer = Math.max(0, player.attackTimer - delta);
   if (state.bowCharging) state.bowCharge = Math.min(1, state.bowCharge + delta * 1.25);
@@ -990,12 +1030,14 @@ function updateTarget() {
   const animalTarget = state.mode === 'survival'
     ? [sheepManager, chickenManager, cowManager].map((manager) => manager.raycast(camera.position, raycasterDirection)).filter(Boolean).sort((a, b) => a.distance - b.distance)[0] || null
     : null;
+  const boatTarget = state.mode === 'survival' ? boatManager.raycast(camera.position, raycasterDirection) : null;
   const blockTarget = state.world.raycast(camera.position, raycasterDirection, 6);
   const villagerTarget = state.world.raycastVillager(camera.position, raycasterDirection, 6);
   state.target = monsterTarget && (!blockTarget || monsterTarget.distance < blockTarget.distance)
     ? monsterTarget
     : animalTarget && (!blockTarget || animalTarget.distance < blockTarget.distance) ? animalTarget
-      : villagerTarget && (!blockTarget || villagerTarget.distance < blockTarget.distance) ? villagerTarget : blockTarget;
+      : boatTarget && (!blockTarget || boatTarget.distance < blockTarget.distance) ? boatTarget
+        : villagerTarget && (!blockTarget || villagerTarget.distance < blockTarget.distance) ? villagerTarget : blockTarget;
   if (state.target?.type === 'block') {
     selectionBox.visible = true;
     selectionBox.position.set(state.target.x + 0.5, state.target.y + 0.5, state.target.z + 0.5);
@@ -1322,7 +1364,7 @@ function breakBlock() {
     }
   }
   if (state.mode === 'survival' && canHarvest) {
-    const miningXp = { [BLOCK.COAL_ORE]: 3, [BLOCK.IRON_ORE]: 5, [BLOCK.DIAMOND_ORE]: 8, [BLOCK.EMERALD_ORE]: 6 };
+    const miningXp = { [BLOCK.COAL_ORE]: 3, [BLOCK.DIAMOND_ORE]: 8, [BLOCK.EMERALD_ORE]: 6 };
     if (miningXp[target.id]) grantPlayerXp(miningXp[target.id]);
   }
   if (state.mode === 'survival' && held?.type === 'tool') {
@@ -1533,8 +1575,140 @@ function useBucket() {
   return true;
 }
 
+function castOrReelFishing() {
+  if (state.fishing.active) {
+    reelFishingRod();
+    return;
+  }
+  camera.getWorldDirection(raycasterDirection);
+  let waterPoint = null;
+  for (let distance = 1; distance <= 24; distance += 0.5) {
+    const point = camera.position.clone().addScaledVector(raycasterDirection, distance);
+    if (state.world.getBlock(Math.floor(point.x), Math.floor(point.y), Math.floor(point.z)) === BLOCK.WATER) {
+      waterPoint = point;
+      break;
+    }
+  }
+  if (!waterPoint) {
+    toast('请面向水面抛竿');
+    return;
+  }
+  castFishing(state.fishing);
+  state.fishingPosition.copy(waterPoint);
+  state.fishingPosition.y = Math.floor(waterPoint.y) + 0.72;
+  bobberMesh.position.copy(state.fishingPosition);
+  bobberMesh.visible = true;
+  fishingLine.visible = true;
+  toast('浮漂已抛出 · 等待咬钩后左键收线');
+}
+
+function reelFishingRod() {
+  const result = reelFishing(state.fishing);
+  bobberMesh.visible = false;
+  fishingLine.visible = false;
+  if (!result.ok) return;
+  if (!result.caught) {
+    toast('收线太早了，鱼跑掉了');
+    return;
+  }
+  const leftover = state.inventory.addItem('raw_fish', 1);
+  if (leftover) spillItemStack('raw_fish', leftover, player.position.x, player.position.y, player.position.z);
+  if (state.mode === 'survival') {
+    const stack = state.inventory.heldStack();
+    if (state.inventory.damageStack(stack)) toast('鱼竿已损坏', 'error');
+    grantPlayerXp(2);
+  }
+  state.saveDirty = true;
+  refreshHotbar();
+  playSound('pickup');
+  toast('钓到一条生鱼 · 放进熔炉可烤熟');
+}
+
+function updateFishingScene(delta) {
+  if (!state.fishing.active) return;
+  const events = updateFishing(state.fishing, delta);
+  if (events.includes('bite')) {
+    toast('鱼咬钩了！快按左键收线');
+    playSound('click');
+  }
+  if (events.includes('escape')) {
+    bobberMesh.visible = false;
+    fishingLine.visible = false;
+    toast('鱼挣脱了，再抛一次竿吧');
+  }
+  if (state.fishing.active) {
+    bobberMesh.position.y = state.fishingPosition.y + (state.fishing.bite ? Math.sin(performance.now() * 0.03) * 0.08 : 0);
+    const positions = fishingLine.geometry.attributes.position;
+    positions.setXYZ(0, camera.position.x, camera.position.y - 0.15, camera.position.z);
+    positions.setXYZ(1, bobberMesh.position.x, bobberMesh.position.y, bobberMesh.position.z);
+    positions.needsUpdate = true;
+  }
+}
+
+function placeBoat() {
+  if (!state.target || state.target.type !== 'block' || state.target.id !== BLOCK.WATER) {
+    toast('请瞄准水面放置木船');
+    return true;
+  }
+  const boat = boatManager.spawnAt(new THREE.Vector3(state.target.x + 0.5, state.target.y + 0.62, state.target.z + 0.5), player.yaw);
+  if (!boat) {
+    toast('附近木船数量已达上限');
+    return true;
+  }
+  if (state.mode !== 'creative') state.inventory.consumeSelected();
+  state.saveDirty = true;
+  playSound('place');
+  toast('木船已放下 · 右键登船，WASD 驾驶，Shift 下船');
+  return true;
+}
+
+function enterBoat(entity) {
+  if (!boatManager.entities.includes(entity)) return;
+  state.ridingBoat = entity;
+  boatManager.occupiedId = entity.id;
+  player.position.copy(entity.position).add(new THREE.Vector3(0, 0.72, 0));
+  player.velocityY = 0;
+  player.grounded = true;
+  state.mining = false;
+  toast('已登船 · WASD 驾驶，Shift 或右键下船');
+}
+
+function exitBoat() {
+  const boat = state.ridingBoat;
+  if (!boat) return false;
+  const candidates = [[1.4, 0], [-1.4, 0], [0, 1.4], [0, -1.4]];
+  const point = candidates.map(([dx, dz]) => ({ x: boat.position.x + dx, y: boat.position.y + 0.8, z: boat.position.z + dz }))
+    .find((candidate) => state.world.canPlayerFit(candidate.x, candidate.y, candidate.z));
+  if (!point) {
+    toast('船边没有安全位置，暂时无法下船');
+    return false;
+  }
+  state.ridingBoat = null;
+  boatManager.occupiedId = null;
+  player.position.set(point.x, point.y, point.z);
+  player.velocityY = 0;
+  state.saveDirty = true;
+  return true;
+}
+
+function breakBoat(entity) {
+  if (!boatManager.entities.includes(entity)) return;
+  if (state.ridingBoat === entity) {
+    state.ridingBoat = null;
+    boatManager.occupiedId = null;
+  }
+  boatManager.removeEntity(entity);
+  spawnItemDrop('boat', 1, entity.position.x, entity.position.y + 0.4, entity.position.z);
+  state.saveDirty = true;
+  toast('木船已收回');
+}
+
 function interactBlock() {
   if (!state.target) return false;
+  if (state.target.type === 'boat') {
+    enterBoat(state.target.entity);
+    return true;
+  }
   if (state.target.type === 'animal') {
     if (state.target.entity.species === 'chicken') feedChicken(state.target.entity);
     else if (state.target.entity.species === 'cow') feedCow(state.target.entity);
@@ -1723,7 +1897,7 @@ function setCraftSize(size) {
 }
 
 function renderEnchantOptions() {
-  const stack = state.inventory.heldItem();
+  const stack = state.inventory.heldStack();
   if (!stack || !ITEMS[stack.id]?.durability) {
     ui.enchantItem.textContent = '请先在快捷栏手持可附魔的工具或护甲';
     ui.enchantOptions.innerHTML = '';
@@ -1752,7 +1926,7 @@ function openEnchant() {
 }
 
 function applyEnchant(id) {
-  const stack = state.inventory.heldItem();
+  const stack = state.inventory.heldStack();
   if (!stack || !canEnchantStack(stack, id)) return;
   const current = getEnchantLevel(stack, id);
   const cost = getEnchantCost(id, current);
@@ -2066,6 +2240,11 @@ function killPlayer(reason = '你倒在了荒野中') {
   state.mining = false;
   state.bowCharging = false;
   state.shieldBlocking = false;
+  state.ridingBoat = null;
+  boatManager.occupiedId = null;
+  state.fishing = createFishingState();
+  bobberMesh.visible = false;
+  fishingLine.visible = false;
   state.modal = 'death';
   state.paused = false;
   ['inventory-screen', 'trade-screen', 'quest-log-screen', 'map-screen', 'enchant-screen', 'help-screen', 'pause-screen'].forEach((id) => $(`#${id}`).classList.add('hidden'));
@@ -3058,6 +3237,7 @@ function serializeSave() {
     animals: sheepManager.serialize(),
     chickens: chickenManager.serialize(),
     cows: cowManager.serialize(),
+    boats: boatManager.serialize(),
     craftSlots: state.craftSlots,
     craftSize: state.craftSize,
     cursor: state.inventory.cursor,
@@ -3388,6 +3568,9 @@ function refreshHud() {
       info.querySelector('strong').textContent = target.entity.baby ? '绵羊幼崽' : '绵羊';
       info.querySelector('span').textContent = target.entity.baby ? '幼崽 · 约 3 分钟后长大'
         : target.entity.sheared ? '已剪毛 · 约 3 分钟后长毛' : '小麦喂食 · 剪刀剪毛 · 左键攻击';
+    } else if (target.type === 'boat') {
+      info.querySelector('strong').textContent = '木船';
+      info.querySelector('span').textContent = state.ridingBoat === target.entity ? 'WASD 驾驶 · Shift 或右键下船' : '右键登船 · 左键收回';
     } else if (target.type === 'villager') {
       const profession = VILLAGER_PROFESSIONS[target.villager.profession];
       const questPhase = state.world.quest.quests?.[VILLAGE_QUEST.id]?.phase;
@@ -3617,9 +3800,17 @@ function bindEvents() {
   renderer.domElement.addEventListener('mousedown', (event) => {
     if (!state.gameStarted || state.paused || state.modal || state.survival.dead) return;
     if (event.button === 0) {
+      if (state.fishing.active) {
+        reelFishingRod();
+        return;
+      }
       if (startBowCharge()) return;
       if (state.target?.type === 'monster' || state.target?.type === 'animal') {
         attackMonster();
+        return;
+      }
+      if (state.target?.type === 'boat') {
+        breakBoat(state.target.entity);
         return;
       }
       state.mining = true;
@@ -3627,7 +3818,11 @@ function bindEvents() {
       state.mineTargetKey = '';
       if (state.target?.type === 'block' && BLOCKS[state.target.id].unbreakable) toast('基岩无法破坏');
     } else if (event.button === 2) {
-      if (state.inventory.heldItem()?.id === 'shield') {
+      if (state.inventory.heldItem()?.tool === 'fishing_rod') castOrReelFishing();
+      else if (state.ridingBoat) {
+        exitBoat();
+      } else if (state.inventory.heldItem()?.id === 'boat') placeBoat();
+      else if (state.inventory.heldItem()?.id === 'shield') {
         state.shieldBlocking = true;
         state.mining = false;
       } else if (state.inventory.heldItem()?.id === 'map') openMap();
@@ -3706,6 +3901,11 @@ function bindEvents() {
       return;
     }
     if (!state.gameStarted || state.paused || state.modal || state.survival.dead) return;
+    if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight') && state.ridingBoat) {
+      event.preventDefault();
+      exitBoat();
+      return;
+    }
     if (event.code === 'KeyQ' && !event.repeat) {
       event.preventDefault();
       dropHeldItem();
@@ -3742,6 +3942,7 @@ function bindEvents() {
 function animate() {
   requestAnimationFrame(animate);
   const delta = Math.min(clock.getDelta(), 0.05);
+  boatManager.update(delta, state.world, keys, state.gameStarted && !state.paused && !state.modal && !state.survival.dead);
   updatePlayer(delta);
   state.world?.updateChunks(player.position);
   if (state.world && state.gameStarted) {
@@ -3775,7 +3976,10 @@ function animate() {
       onAttack: (damage, source) => hurtPlayer(damage, MONSTER.name, source),
       onRangedAttack: (entity, direction) => arrowManager.shoot(entity.position.clone().add(new THREE.Vector3(0, 1.45, 0)), direction, 'skeleton'),
     });
-    if (!state.paused && !state.modal && !state.survival.dead) arrowManager.update(delta, state.world, player.position, monsterManager, sheepManager, chickenManager, cowManager);
+    if (!state.paused && !state.modal && !state.survival.dead) {
+      arrowManager.update(delta, state.world, player.position, monsterManager, sheepManager, chickenManager, cowManager);
+      updateFishingScene(delta);
+    }
   }
   updateCamera(delta);
   updateEnvironment(delta);
@@ -3789,7 +3993,11 @@ function animate() {
     if (state.world?.updateSaplings(delta)) state.saveDirty = true;
     if (state.world?.updateFluids(delta)) state.saveDirty = true;
     state.furnaces.forEach((furnace) => {
-      if (tickFurnaceWithRefresh(furnace, delta) === 'iron_ingot') notifyVillageQuestEvent('iron_ingot_smelted');
+      const smelted = tickFurnaceWithRefresh(furnace, delta);
+      if (smelted === 'iron_ingot') {
+        grantPlayerXp(5);
+        notifyVillageQuestEvent('iron_ingot_smelted');
+      }
     });
   }
   furnaceUiTimer += delta;

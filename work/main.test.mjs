@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { createFurnaceState, tickFurnace, ITEMS, matchRecipe, recipeRequirements, consumeRecipeItems } from '../src/items.js';
+import { createFishingState } from '../src/fishing.js';
 
 function damageTestStack(stack) {
   stack.durability--;
@@ -82,10 +83,19 @@ assert.match(source, /spawnItemDrop\(stack\.id, stack\.count, x, y, z, stack\.du
 assert.match(source, /exploration: state\.exploration/, 'exploration map records are included in world saves');
 assert.match(source, /state\.exploration = restoreExplorationState\(save\?\.exploration\)/, 'exploration map records restore from world saves');
 assert.match(source, /getRuinChestId\(x, y, z\)[\s\S]*?claimedRuins\.includes\(ruinId\)[\s\S]*?ruin_blade/, 'ruin chests receive unique loot only before the independent ruin claim is recorded');
+assert.match(source, /function applyEnchant\(id\) \{\s*const stack = state\.inventory\.heldStack\(\);/, 'enchanting mutates the actual held stack instead of the shared item definition');
+assert.doesNotMatch(source, /\[BLOCK\.IRON_ORE\]: 5/, 'iron ore no longer grants repeatable mining experience');
+assert.match(source, /smelted === 'iron_ingot'\) \{\s*grantPlayerXp\(5\)/, 'iron experience is granted when a furnace produces an ingot');
 assert.match(source, /BLOCK\.ENCHANTING_TABLE\) openEnchant\(\)/, 'enchanting tables open the enchantment interface');
 assert.match(source, /getEnchantLevel\(held, 'efficiency'\)/, 'efficiency enchants affect mining speed');
 assert.match(source, /inventory\.damageStack\(stack\)/, 'tool durability uses the unbreaking-aware damage path');
 assert.match(source, /addPlayerXp\(state\.survival, amount\)/, 'player experience is persisted through survival state');
+assert.match(source, /state\.fishing\.active\) \{\s*reelFishingRod\(\);/, 'left-click reels an active fishing line');
+assert.match(source, /tool === 'fishing_rod'\) castOrReelFishing\(\)/, 'right-click casts or reels the fishing rod');
+assert.match(source, /addItem\('raw_fish', 1\)/, 'a successful fishing reel adds raw fish');
+assert.match(source, /boats: boatManager\.serialize\(\)/, 'boat state is included in world saves');
+assert.match(source, /boatManager\.restore\(save\?\.boats\)/, 'boat state is restored from world saves');
+assert.match(source, /state\.ridingBoat\) \{\s*if \(!boatManager\.entities\.includes\(state\.ridingBoat\)\)/, 'riding boats are validated before controlling the player');
 assert.match(source, /cows: cowManager\.serialize\(\)/, 'cow state is included in world saves');
 assert.match(source, /cowManager\.restore\(save\?\.cows\)/, 'cow state is restored from world saves');
 assert.match(source, /function feedCow[\s\S]*?wheat/, 'cows are bred with renewable wheat');
@@ -118,7 +128,7 @@ assert.match(canvasMouseHandler, /state\.target\?\.type === 'monster' \|\| state
 assert.match(canvasMouseHandler, /if \(!interactBlock\(\)\) placeBlock\(\)/, 'unlocked canvas clicks can still interact and place');
 const canvasMouseCallback = canvasMouseHandler.match(/addEventListener\('mousedown', (\(event\) => \{[\s\S]*?\n  \})\);/)?.[1];
 assert.ok(canvasMouseCallback, 'the canvas mouse handler can be isolated for behavioral testing');
-const inputState = { gameStarted: true, paused: false, modal: null, survival: { dead: false }, shieldBlocking: false, inventory: { heldItem: () => null, offhand: null }, mining: false, mineProgress: 0, mineTargetKey: '', target: null };
+const inputState = { gameStarted: true, paused: false, modal: null, survival: { dead: false }, shieldBlocking: false, fishing: { active: false }, ridingBoat: null, inventory: { heldItem: () => null, offhand: null }, mining: false, mineProgress: 0, mineTargetKey: '', target: null };
 const inputCalls = [];
 const handleCanvasMouseDown = new Function('state', 'requestPointerLock', 'interactBlock', 'placeBlock', 'pickBlock', 'attackMonster', 'useSelectedFood', 'startBowCharge', 'openMap', 'activeShieldStack', 'BLOCKS', 'toast', `return ${canvasMouseCallback};`)(
   inputState,
@@ -182,7 +192,7 @@ pointerControls.requestPointerLock(true);
 assert.equal(automaticLockCalls, 1, 'the restored button flow can explicitly request locking again');
 assert.equal(retryClasses.hidden, true, 'explicit retry hides the button while requesting the lock');
 assert.match(source, /furnace\.inputId = typeof data\?\.inputId === 'string' \? data\.inputId : furnace\.slots\[0\]\?\.id \|\| null/, 'furnace save restore preserves or infers the current input identity');
-assert.match(source, /if \(!state\.paused && !state\.modal && !state\.survival\.dead\) \{[\s\S]*?state\.furnaces\.forEach\(\(furnace\) => \{\s*if \(tickFurnaceWithRefresh\(furnace, delta\) === 'iron_ingot'\)/, 'paused, modal and death frames skip furnace updates entirely');
+assert.match(source, /if \(!state\.paused && !state\.modal && !state\.survival\.dead\) \{[\s\S]*?state\.furnaces\.forEach\(\(furnace\) => \{\s*const smelted = tickFurnaceWithRefresh\(furnace, delta\);/, 'paused, modal and death frames skip furnace updates entirely');
 
 const dropFunctions = source.slice(source.indexOf('function hasClearVoxelPath'), source.indexOf('function updateParticles'));
 const dropUpdateSection = source.slice(source.indexOf('function updateItemDrops'), source.indexOf('function updateParticles'));
@@ -355,7 +365,7 @@ assert.match(source, /mine\?\.conflict[\s\S]*?材料未扣除/, 'mine constructi
 assert.match(source, /advanceVillageQuest\(questState, state\.day, event\)/, 'quest progression only runs from explicit gameplay events');
 assert.match(source, /function collectItemDrop[\s\S]*?notifyVillageQuestEvent\('iron_ore_picked_up'\)/, 'actual iron pickup emits the quest event');
 assert.doesNotMatch(source, /notifyVillageQuestEvent\('iron_ore_mined'\)/, 'harvesting alone never advances the iron objective');
-assert.match(source, /tickFurnaceWithRefresh\(furnace, delta\) === 'iron_ingot'\) notifyVillageQuestEvent\('iron_ingot_smelted'\)/, 'completed iron smelting emits the furnace event');
+assert.match(source, /smelted === 'iron_ingot'\) \{\s*grantPlayerXp\(5\);\s*notifyVillageQuestEvent\('iron_ingot_smelted'\);/, 'completed iron smelting grants experience and emits the furnace event');
 assert.doesNotMatch(source, /updateVillageQuestProgress\(\)/, 'periodic inventory polling cannot skip quest phases');
 assert.match(source, /data-quest="use-existing-iron"/, 'the quest offers an explicit existing-ingot route');
 assert.match(source, /useExistingIronIngot\(state\.inventory, questState, state\.day\)/, 'the existing-ingot button completes the quest explicitly');
@@ -1181,7 +1191,7 @@ armorTransfer.transferArmor(3);
 assert.deepEqual(armorState.inventory.armor[3], { id: 'iron_boots', count: 1, durability: 197 }, 'matching armor enters its own slot with durability');
 assert.equal(armorState.inventory.cursor, null, 'successful armor placement clears the cursor');
 
-const monsterInputState = { gameStarted: true, paused: false, modal: null, survival: { dead: false }, inventory: { heldItem: () => null }, mining: false, mineProgress: 0, mineTargetKey: '', target: { type: 'monster' } };
+const monsterInputState = { gameStarted: true, paused: false, modal: null, survival: { dead: false }, fishing: { active: false }, ridingBoat: null, inventory: { heldItem: () => null }, mining: false, mineProgress: 0, mineTargetKey: '', target: { type: 'monster' } };
 let monsterInputAttacks = 0;
 const monsterInput = new Function('state', 'requestPointerLock', 'interactBlock', 'placeBlock', 'pickBlock', 'attackMonster', 'useSelectedFood', 'startBowCharge', 'openMap', 'activeShieldStack', 'BLOCKS', 'toast', `return ${canvasMouseCallback};`)(
   monsterInputState, () => {}, () => false, () => {}, () => {},
@@ -1274,7 +1284,7 @@ const deathState = {
 };
 const deathUi = { death: { classList: { add() {}, remove() {} } } };
 const deathPlayer = { position: new THREE.Vector3(12.5, 40, -8.5), attackTimer: 0 };
-const deathRuntime = new Function('state', 'player', 'ui', 'createSurvivalState', 'damageSurvival', 'spawnItemDrop', 'spawnParticles', 'playSound', 'toast', 'refreshHotbar', 'refreshHud', 'document', '$', 'BLOCK', 'WORLD_HEIGHT', 'THREE', 'requestPointerLock', `${deathFunctions}; return { hurtPlayer, killPlayer, respawnPlayer };`)(
+const deathRuntime = new Function('state', 'player', 'ui', 'createSurvivalState', 'damageSurvival', 'spawnItemDrop', 'spawnParticles', 'playSound', 'toast', 'refreshHotbar', 'refreshHud', 'boatManager', 'createFishingState', 'bobberMesh', 'fishingLine', 'document', '$', 'BLOCK', 'WORLD_HEIGHT', 'THREE', 'requestPointerLock', `${deathFunctions}; return { hurtPlayer, killPlayer, respawnPlayer };`)(
   deathState, deathPlayer, deathUi, createSurvivalState, (survival, amount, options) => {
     survival.health = Math.max(0, survival.health - amount);
     const died = survival.health === 0;
@@ -1286,7 +1296,7 @@ const deathRuntime = new Function('state', 'player', 'ui', 'createSurvivalState'
     deathDrops.push(drop);
     return drop;
   },
-  () => {}, () => {}, () => {}, () => {}, () => {}, { pointerLockElement: null },
+  () => {}, () => {}, () => {}, () => {}, () => {}, { occupiedId: null }, createFishingState, { visible: false }, { visible: false }, { pointerLockElement: null },
   () => ({ classList: { add() {} } }), { WATER: 26 }, 96, THREE, () => {},
 );
 const lethalResult = deathRuntime.hurtPlayer(30, '荒野腐尸的攻击');
@@ -1362,4 +1372,4 @@ assert.equal(bucketState.inventory.slots[0].id, 'water_bucket', 'rejected pourin
 assert.match(source, /if \(state\.world\?\.updateSaplings\(delta\)\) state\.saveDirty = true;/, 'active frames advance and persist sapling growth');
 assert.match(source, /state\.world\.updateSaplings\(skippedSeconds\);/, 'sleep advances sapling growth by the skipped duration');
 
-console.log('Main integration tests passed: saves, interactions, commissions, creative tools, dragging, furnaces, crop and sugarcane conservation, cows, shield input, proportional armor, enchant-ready durability, camera filtering, survival, combat, death drops/respawn, two-voxel doors, finite bucket water, sneak edge safety and navigation toggles.');
+console.log('Main integration tests passed: saves, interactions, commissions, creative tools, dragging, furnaces, crop and sugarcane conservation, cows, boats, fishing, shield input, proportional armor, isolated enchantments, camera filtering, survival, combat, death drops/respawn, two-voxel doors, finite bucket water, sneak edge safety and navigation toggles.');

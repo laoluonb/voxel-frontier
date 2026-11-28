@@ -28,8 +28,11 @@ Object.assign(ITEMS, {
   cooked_chicken: { id: 'cooked_chicken', name: '熟鸡肉', type: 'food', hunger: 6, saturation: 7, color: '#a96f3f', maxStack: 64 },
   raw_beef: { id: 'raw_beef', name: '生牛肉', type: 'food', hunger: 3, saturation: 2, color: '#b85f58', maxStack: 64 },
   cooked_beef: { id: 'cooked_beef', name: '牛排', type: 'food', hunger: 8, saturation: 12, color: '#7f4b32', maxStack: 64 },
+  raw_fish: { id: 'raw_fish', name: '生鱼', type: 'food', hunger: 2, saturation: 0.2, color: '#8fb7b0', maxStack: 64 },
+  cooked_fish: { id: 'cooked_fish', name: '烤鱼', type: 'food', hunger: 5, saturation: 6, color: '#c08a4d', maxStack: 64 },
   leather: { id: 'leather', name: '皮革', type: 'material', color: '#9a633d', maxStack: 64 },
   book: { id: 'book', name: '书', type: 'material', color: '#b88b58', maxStack: 64 },
+  boat: { id: 'boat', name: '木船', type: 'material', color: '#9a7046', maxStack: 1 },
   wool: { id: 'wool', name: '羊毛', type: 'material', color: '#e6e2d5', maxStack: 64 },
   string: { id: 'string', name: '线', type: 'material', color: '#d8d6ca', maxStack: 64 },
   feather: { id: 'feather', name: '羽毛', type: 'material', color: '#e8e8df', maxStack: 64 },
@@ -62,6 +65,7 @@ Object.assign(ITEMS, {
   bow: { id: 'bow', name: '弓', type: 'tool', tool: 'bow', damage: 6, durability: 385, color: '#9a7046', maxStack: 1 },
   shield: { id: 'shield', name: '盾牌', type: 'tool', tool: 'shield', durability: 336, color: '#9a7046', maxStack: 1 },
   shears: { id: 'shears', name: '剪刀', type: 'tool', tool: 'shears', durability: 238, color: '#c8d0d2', maxStack: 1 },
+  fishing_rod: { id: 'fishing_rod', name: '鱼竿', type: 'tool', tool: 'fishing_rod', durability: 64, color: '#9a7046', maxStack: 1 },
   iron_helmet: { id: 'iron_helmet', name: '铁头盔', type: 'armor', armorSlot: 0, armor: 2, durability: 136, color: '#c8d0d2', maxStack: 1 },
   iron_chestplate: { id: 'iron_chestplate', name: '铁胸甲', type: 'armor', armorSlot: 1, armor: 6, durability: 241, color: '#c8d0d2', maxStack: 1 },
   iron_leggings: { id: 'iron_leggings', name: '铁护腿', type: 'armor', armorSlot: 2, armor: 5, durability: 226, color: '#c8d0d2', maxStack: 1 },
@@ -153,6 +157,8 @@ export const RECIPES = [
   { id: 'book', name: '书', size: 2, shapeless: true, ingredients: [{ id: 'paper', count: 3 }, { id: 'leather', count: 1 }], result: { id: 'book', count: 1 } },
   { id: 'cookie', name: '曲奇', size: 3, shapeless: true, ingredients: [{ id: 'wheat', count: 3 }, { id: 'sugar', count: 2 }], result: { id: 'cookie', count: 8 } },
   { id: 'map', name: '探索地图', size: 3, pattern: ['PPP', 'PCP', 'PPP'], key: { P: 'paper', C: 'charcoal' }, result: { id: 'map', count: 1 } },
+  { id: 'boat', name: '木船', size: 3, pattern: ['P P', 'PPP'], key: { P: 'planks' }, result: { id: 'boat', count: 1 } },
+  { id: 'fishing_rod', name: '鱼竿', size: 3, pattern: [' S', 'ST', 'T '], key: { S: 'stick', T: 'string' }, result: { id: 'fishing_rod', count: 1 } },
   { id: 'trapdoor', name: '橡木活板门', size: 3, pattern: ['PPP', 'PPP'], key: { P: 'planks' }, result: { id: 'trapdoor', count: 2 } },
   { id: 'cobblestone_stairs', name: '圆石楼梯', size: 3, pattern: ['C  ', 'CC ', 'CCC'], key: { C: 'cobblestone' }, result: { id: 'cobblestone_stairs', count: 4 } },
   { id: 'cobblestone_slab', name: '圆石半砖', size: 3, pattern: ['CCC'], key: { C: 'cobblestone' }, result: { id: 'cobblestone_slab', count: 6 } },
@@ -203,6 +209,7 @@ export const SMELTING = {
   raw_mutton: { result: 'cooked_mutton', time: 4 },
   raw_chicken: { result: 'cooked_chicken', time: 4 },
   raw_beef: { result: 'cooked_beef', time: 4 },
+  raw_fish: { result: 'cooked_fish', time: 3 },
 };
 
 export function recipeRequirements(recipe) {
@@ -466,9 +473,13 @@ export class Inventory {
     return true;
   }
 
+  heldStack() {
+    return this.slots[this.selected] || null;
+  }
+
   heldItem() {
-    const stack = this.slots[this.selected];
-    return stack ? ITEMS[stack.id] : null;
+    const stack = this.heldStack();
+    return stack ? { ...ITEMS[stack.id], ...stack } : null;
   }
 
   offhandItem() {
@@ -654,6 +665,14 @@ export function getItemIcon(id) {
     ctx.fillRect(22, 24, 20, 23);
     ctx.fillStyle = '#d9e5e8';
     ctx.fillRect(24, 25, 4, 19);
+  } else if (id === 'boat') {
+    ctx.fillStyle = '#6f4d32';
+    ctx.beginPath();
+    ctx.moveTo(10, 20); ctx.lineTo(54, 20); ctx.lineTo(45, 48); ctx.lineTo(19, 48); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#b58a54';
+    ctx.fillRect(15, 24, 34, 8);
+    ctx.fillStyle = '#6f4d32';
+    ctx.fillRect(25, 34, 14, 5);
   } else if (id === 'map') {
     ctx.fillStyle = '#6f5636';
     ctx.fillRect(10, 8, 44, 48);
