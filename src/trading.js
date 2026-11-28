@@ -26,6 +26,7 @@ export const VILLAGER_OFFERS = Object.freeze({
     { level: 1, input: { id: 'stick', count: 12 }, output: { id: 'emerald', count: 1 }, stock: 6 },
     { level: 1, input: { id: 'paper', count: 12 }, output: { id: 'emerald', count: 1 }, stock: 6 },
     { level: 2, input: { id: 'emerald', count: 2 }, output: { id: 'glass', count: 4 }, stock: 6 },
+    { level: 2, input: { id: 'emerald', count: 8 }, output: { id: 'enchanted_book', count: 1, enchantments: { unbreaking: 1 } }, stock: 2 },
     { level: 3, input: { id: 'emerald', count: 3 }, output: { id: 'brick', count: 8 }, stock: 4 },
     { level: 4, input: { id: 'emerald', count: 5 }, output: { id: 'stone_bricks', count: 8 }, stock: 4 },
   ],
@@ -126,7 +127,7 @@ export function executeVillagerTrade(inventory, state, offerIndex, day = 1) {
   const status = getTradeStatus(inventory, state, offerIndex, day);
   if (!status.ok) return status;
   const offer = getVillagerOffers(state)[offerIndex];
-  if (!inventory.exchangeItems(offer.input.id, offer.input.count, offer.output.id, offer.output.count)) {
+  if (!inventory.exchangeItems(offer.input.id, offer.input.count, offer.output.id, offer.output.count, offer.output.enchantments)) {
     return { ok: false, reason: '背包空间不足', label: '背包已满' };
   }
   const previousLevel = state.level;

@@ -34,6 +34,7 @@ Object.assign(ITEMS, {
   cooked_fish: { id: 'cooked_fish', name: '烤鱼', type: 'food', hunger: 5, saturation: 6, color: '#c08a4d', maxStack: 64 },
   leather: { id: 'leather', name: '皮革', type: 'material', color: '#9a633d', maxStack: 64 },
   book: { id: 'book', name: '书', type: 'material', color: '#b88b58', maxStack: 64 },
+  enchanted_book: { id: 'enchanted_book', name: '附魔书', type: 'material', color: '#8d5bb5', maxStack: 1 },
   boat: { id: 'boat', name: '木船', type: 'material', color: '#9a7046', maxStack: 1 },
   wool: { id: 'wool', name: '羊毛', type: 'material', color: '#e6e2d5', maxStack: 64 },
   string: { id: 'string', name: '线', type: 'material', color: '#d8d6ca', maxStack: 64 },
@@ -128,6 +129,22 @@ export function enchantStack(stack, id) {
   if (current >= ENCHANTMENTS[id].maxLevel) return false;
   stack.enchantments = normalizeEnchantments({ ...stack.enchantments, [id]: current + 1 });
   return true;
+}
+
+export function getEnchantBookUpgrade(stack, book) {
+  if (book?.id !== 'enchanted_book') return null;
+  for (const [id, level] of Object.entries(normalizeEnchantments(book.enchantments))) {
+    if (!canEnchantStack(stack, id) || getEnchantLevel(stack, id) >= level) continue;
+    return { id, level };
+  }
+  return null;
+}
+
+export function applyEnchantBook(stack, book) {
+  const upgrade = getEnchantBookUpgrade(stack, book);
+  if (!upgrade) return null;
+  stack.enchantments = normalizeEnchantments({ ...stack.enchantments, [upgrade.id]: upgrade.level });
+  return upgrade;
 }
 
 export const RECIPES = [
@@ -418,7 +435,7 @@ export class Inventory {
   damageStack(stack) {
     if (!stack || !ITEMS[stack.id]?.durability) return false;
     const unbreaking = getEnchantLevel(stack, 'unbreaking');
-    if (unbreaking > 0 && Math.random() < 1 / (unbreaking + 1)) return false;
+    if (unbreaking > 0 && Math.random() < unbreaking / (unbreaking + 1)) return false;
     stack.durability = Math.max(0, (stack.durability ?? ITEMS[stack.id].durability) - 1);
     if (stack.durability > 0) return false;
     const clear = (reference) => reference === stack ? null : reference;
@@ -463,12 +480,12 @@ export class Inventory {
     return projected.canAddItem(outputId, outputCount);
   }
 
-  exchangeItems(inputId, inputCount, outputId, outputCount) {
+  exchangeItems(inputId, inputCount, outputId, outputCount, enchantments = null) {
     if (!this.canExchangeItems(inputId, inputCount, outputId, outputCount)) return false;
     const original = this.slots;
     this.slots = original.map((stack) => stack ? { ...stack } : null);
     this.removeItem(inputId, inputCount);
-    const remainder = this.addItem(outputId, outputCount);
+    const remainder = this.addItem(outputId, outputCount, ITEMS[outputId]?.durability || null, enchantments);
     if (remainder) {
       this.slots = original;
       return false;
@@ -668,6 +685,16 @@ export function getItemIcon(id) {
     ctx.fillRect(22, 24, 20, 23);
     ctx.fillStyle = '#d9e5e8';
     ctx.fillRect(24, 25, 4, 19);
+  } else if (id === 'enchanted_book') {
+    ctx.fillStyle = '#6d3f8f';
+    ctx.fillRect(16, 10, 32, 44);
+    ctx.fillStyle = '#d8c99c';
+    ctx.fillRect(20, 14, 24, 36);
+    ctx.fillStyle = '#8d5bb5';
+    ctx.fillRect(14, 8, 36, 6);
+    ctx.fillStyle = '#c792ff';
+    ctx.fillRect(28, 20, 8, 8);
+    ctx.fillRect(24, 28, 16, 4);
   } else if (id === 'boat') {
     ctx.fillStyle = '#6f4d32';
     ctx.beginPath();

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { ITEMS, Inventory, matchRecipe, consumeRecipeItems, createFurnaceState, tickFurnace, RECIPES, canFitRecipe, splitItemStack, mergeItemDrop, ITEM_DROP_MERGE_RADIUS, SMELTING, enchantStack, getEnchantLevel, canEnchantStack } from '../src/items.js';
+import { ITEMS, Inventory, matchRecipe, consumeRecipeItems, createFurnaceState, tickFurnace, RECIPES, canFitRecipe, splitItemStack, mergeItemDrop, ITEM_DROP_MERGE_RADIUS, SMELTING, enchantStack, getEnchantLevel, canEnchantStack, getEnchantBookUpgrade, applyEnchantBook } from '../src/items.js';
 import { createSurvivalState, damageSurvival, healSurvival, eatFood, fallDamage, tickSurvival, addPlayerXp, getPlayerLevel, spendPlayerLevels } from '../src/survival.js';
 import { MonsterManager, MONSTER, SKELETON, findPath, hasTorchNearby, isDarkSpawnLocation } from '../src/monsters.js';
 import { ArrowManager } from '../src/projectiles.js';
@@ -124,9 +124,32 @@ Math.random = () => 0;
 enchantStack(enchantedPickaxe, 'unbreaking');
 assert.equal(enchantInventory.damageStack(enchantedPickaxe), false, 'unbreaking can avoid durability loss');
 Math.random = originalRandom;
+for (const [level, roll, avoided] of [[1, 0.4, true], [2, 0.6, true], [3, 0.7, true], [3, 0.8, false]]) {
+  const tool = { id: 'iron_pickaxe', count: 1, durability: 100, enchantments: { unbreaking: level } };
+  const testInventory = new Inventory();
+  testInventory.slots.fill(null);
+  testInventory.slots[0] = tool;
+  Math.random = () => roll;
+  const before = tool.durability;
+  testInventory.damageStack(tool);
+  assert.equal(tool.durability === before, avoided, `unbreaking ${level} uses its scaled avoidance chance at roll ${roll}`);
+}
+Math.random = originalRandom;
 const restoredEnchantInventory = new Inventory();
 restoredEnchantInventory.fromJSON(enchantInventory.toJSON());
 assert.equal(getEnchantLevel(restoredEnchantInventory.slots[0], 'efficiency'), 1, 'enchantments survive inventory serialization');
+const bookTarget = { id: 'iron_pickaxe', count: 1, durability: 100, enchantments: { efficiency: 1 } };
+const unbreakingBook = { id: 'enchanted_book', count: 1, durability: null, enchantments: { unbreaking: 1 } };
+assert.deepEqual(getEnchantBookUpgrade(bookTarget, unbreakingBook), { id: 'unbreaking', level: 1 });
+assert.deepEqual(applyEnchantBook(bookTarget, unbreakingBook), { id: 'unbreaking', level: 1 });
+assert.equal(getEnchantLevel(bookTarget, 'unbreaking'), 1, 'an anvil book applies its enchantment');
+assert.equal(getEnchantLevel(bookTarget, 'efficiency'), 1, 'applying a book preserves existing enchantments');
+assert.equal(applyEnchantBook(bookTarget, unbreakingBook), null, 'a book cannot downgrade or duplicate an existing enchantment');
+const bookTradeInventory = new Inventory();
+bookTradeInventory.slots.fill(null);
+bookTradeInventory.addItem('emerald', 8);
+assert.equal(bookTradeInventory.exchangeItems('emerald', 8, 'enchanted_book', 1, { unbreaking: 1 }), true);
+assert.equal(getEnchantLevel(bookTradeInventory.slots[0], 'unbreaking'), 1, 'trading preserves enchanted book data');
 const duplicateTools = new Inventory();
 duplicateTools.slots.fill(null);
 duplicateTools.slots[0] = { id: 'wooden_pickaxe', count: 1, durability: ITEMS.wooden_pickaxe.durability };
@@ -553,6 +576,12 @@ const unloadedBoatY = boat.position.y;
 boats.update(5, unloadedBoatWorld, new Set());
 assert.equal(boats.entities.length, 1, 'boats are not deleted while their chunk is unloaded');
 assert.equal(boat.position.y, unloadedBoatY, 'unloaded boats do not fall through air placeholders');
+const groundedBoats = new BoatManager(new THREE.Scene());
+const groundedBoat = groundedBoats.spawnAt(new THREE.Vector3(0.5, 5, 0.5), 0);
+for (let frame = 0; frame < 100; frame++) groundedBoats.update(0.05, { getBlock: () => BLOCK.AIR, canEntityFit: (x, y) => y >= 1 }, new Set());
+assert.equal(groundedBoats.entities.length, 1, 'boats do not sink through solid ground');
+assert.ok(groundedBoat.position.y >= 1 && groundedBoat.position.y < 1.1, 'boats settle on the ground surface');
+groundedBoats.clear();
 boats.clear();
 restoredBoats.clear();
 
@@ -597,4 +626,4 @@ targetManager.clear();
 arrows.clear();
 blockedArrows.clear();
 
-console.log('Logic tests passed: inventory, exact crafting consumption, birch processing, diamond gear, cows and books, isolated enchantments, player XP, unloaded boats, fishing, irrigation and potatoes, charcoal torches, exploration maps and single-claim ruins, persistent animals, arrows and skeletons, cave spawn rules, pathing, survival needs and item conservation.');
+console.log('Logic tests passed: inventory, exact crafting consumption, birch processing, diamond gear, cows and enchanted books, isolated enchantments, scaled unbreaking, player XP, grounded and unloaded boats, fishing, irrigation and potatoes, charcoal torches, exploration maps and single-claim ruins, persistent animals, arrows and skeletons, cave spawn rules, pathing, survival needs and item conservation.');

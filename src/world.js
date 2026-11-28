@@ -1161,7 +1161,10 @@ export class VoxelWorld {
       }
     }
 
-    const farms = [{ x: 7, z: -4, width: 7, depth: 6 }, { x: -14, z: 2, width: 7, depth: 6 }];
+    const farms = [
+      { x: 7, z: -4, width: 7, depth: 6, crop: BLOCK.WHEAT },
+      { x: -14, z: 2, width: 7, depth: 6, crop: BLOCK.POTATO },
+    ];
     for (const farm of farms) {
       for (let v = 0; v < farm.depth; v++) {
         for (let u = 0; u < farm.width; u++) {
@@ -1171,7 +1174,7 @@ export class VoxelWorld {
           if (u === 3) {
             put(x, base - 1, z, BLOCK.WATER);
             put(x, base, z, BLOCK.AIR);
-          } else put(x, base, z, BLOCK.WHEAT);
+          } else put(x, base, z, farm.crop);
         }
       }
     }

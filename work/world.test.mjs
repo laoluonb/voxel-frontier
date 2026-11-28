@@ -97,6 +97,7 @@ assert.equal(villageWorld.getBlock(house.doorX, village.base, house.doorZ), BLOC
 assert.equal(villageWorld.getBlock(house.doorX, village.base + 1, house.doorZ), BLOCK.DOOR);
 assert.equal(villageWorld.getBlock(village.x, village.base - 1, village.z), BLOCK.WATER);
 assert.equal(villageWorld.getBlock(village.x + 7, village.base, village.z - 4), BLOCK.WHEAT);
+assert.equal(villageWorld.getBlock(village.x - 14, village.base, village.z + 2), BLOCK.POTATO, 'village farms provide the first potato crop');
 villageWorld.updateVillagers(0.016, new THREE.Vector3(village.x, village.base, village.z), true);
 assert.equal(villageWorld.villagers.size, 3);
 for (const villager of villageWorld.villagers.values()) assert.ok(Number.isFinite(villager.group.position.y));
@@ -719,4 +720,4 @@ assert.equal(BLOCKS[BLOCK.BIRCH_LEAVES].drop, 'birch_sapling', 'birch leaves rep
 assert.equal(BLOCKS[BLOCK.ENCHANTING_TABLE].interactive, true, 'the enchanting table is an interactive world block');
 assert.equal(restoredDoors.canEntityFit(4.5, 80, 0.5, 0.29, 1.72), true);
 
-console.log('World tests passed: infinite terrain, birch forests and saplings, villages, valid-only ruins, streaming, v3 saves, irrigated crops and potatoes, sugarcane regrowth, stateful two-voxel doors, ladders, saplings, slabs/stairs/fences/gates with shape collision and raycasts, finite water flow, recession and persistence.');
+console.log('World tests passed: infinite terrain, birch forests and saplings, villages with wheat and potato farms, valid-only ruins, streaming, v3 saves, irrigated crops and potatoes, sugarcane regrowth, stateful two-voxel doors, ladders, saplings, slabs/stairs/fences/gates with shape collision and raycasts, finite water flow, recession and persistence.');

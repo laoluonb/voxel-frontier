@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { createFurnaceState, tickFurnace, ITEMS, matchRecipe, recipeRequirements, consumeRecipeItems, enchantmentField } from '../src/items.js';
+import { createFurnaceState, tickFurnace, ITEMS, matchRecipe, recipeRequirements, consumeRecipeItems, enchantmentField, ENCHANTMENTS, getEnchantBookUpgrade, applyEnchantBook } from '../src/items.js';
 import { createFishingState } from '../src/fishing.js';
 
 function damageTestStack(stack) {
@@ -86,6 +86,7 @@ assert.match(source, /getRuinChestId\(x, y, z\)[\s\S]*?claimedRuins\.includes\(r
 assert.match(source, /function applyEnchant\(id\) \{\s*const stack = state\.inventory\.heldStack\(\);/, 'enchanting mutates the actual held stack instead of the shared item definition');
 assert.doesNotMatch(source, /\[BLOCK\.IRON_ORE\]: 5/, 'iron ore no longer grants repeatable mining experience');
 assert.match(source, /smelted === 'iron_ingot'\) \{\s*grantPlayerXp\(5\)/, 'iron experience is granted when a furnace produces an ingot');
+assert.match(source, /stack\?\.id === 'enchanted_book'[\s\S]*?applyEnchantBook\(target, stack\)/, 'anvils apply enchanted books to compatible equipment');
 assert.match(source, /BLOCK\.ENCHANTING_TABLE\) openEnchant\(\)/, 'enchanting tables open the enchantment interface');
 assert.match(source, /getEnchantLevel\(held, 'efficiency'\)/, 'efficiency enchants affect mining speed');
 assert.match(source, /inventory\.damageStack\(stack\)/, 'tool durability uses the unbreaking-aware damage path');
@@ -96,6 +97,7 @@ assert.match(source, /addItem\(cursor\.id, cursor\.count, cursor\.durability, cu
 assert.match(source, /state\.fishing\.active\) \{\s*reelFishingRod\(\);/, 'left-click reels an active fishing line');
 assert.match(source, /tool === 'fishing_rod'\) castOrReelFishing\(\)/, 'right-click casts or reels the fishing rod');
 assert.match(source, /addItem\('raw_fish', 1\)/, 'a successful fishing reel adds raw fish');
+assert.match(source, /target\.id === BLOCK\.FARMLAND && \['potato', 'wheat_seeds'\]\.includes[\s\S]*?interactBlock\(\)/, 'empty farmland prioritizes planting over eating potatoes');
 assert.match(source, /function usePotato[\s\S]*?plantPotato/, 'potatoes can be planted on empty farmland');
 assert.match(source, /cropId === BLOCK\.POTATO[\s\S]*?spawnItemDrop\('potato'/, 'potato crops harvest potato items');
 assert.match(source, /boats: boatManager\.serialize\(\)/, 'boat state is included in world saves');
@@ -389,11 +391,20 @@ assert.match(source, /BLOCK\.ANVIL[\s\S]*?upgrade|state\.target\.id === BLOCK\.A
 const interactSection = source.slice(source.indexOf('function interactBlock'), source.indexOf('function pickBlock'));
 const anvilState = {
   target: { type: 'block', id: 30 },
+  survival: { xp: 50 },
   inventory: {
     slots: [{ id: 'stone_hoe', count: 1, durability: ITEMS.stone_hoe.durability, enchantments: { unbreaking: 1 } }, { id: 'iron_ingot', count: 1, durability: null }],
     selected: 0,
+    offhand: null,
     armor: [null, null, null, null],
     countItem(id) { return this.slots.filter((stack) => stack?.id === id).reduce((sum, stack) => sum + stack.count, 0); },
+    consumeSelected() {
+      const stack = this.slots[this.selected];
+      if (!stack) return false;
+      stack.count--;
+      if (stack.count <= 0) this.slots[this.selected] = null;
+      return true;
+    },
     removeItem(id, count) {
       for (const stack of this.slots) {
         if (stack?.id !== id) continue;
@@ -408,12 +419,17 @@ const anvilState = {
   saveDirty: false,
 };
 const anvilToasts = [];
-const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'enchantmentField', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBucket', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'sleepInBed', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
+const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'enchantmentField', 'ENCHANTMENTS', 'getPlayerLevel', 'spendPlayerLevels', 'getEnchantBookUpgrade', 'applyEnchantBook', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBucket', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'sleepInBed', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
   anvilState,
   { ANVIL: 30 },
   { 30: { interactive: true } },
   ITEMS,
   enchantmentField,
+  ENCHANTMENTS,
+  () => 5,
+  () => true,
+  getEnchantBookUpgrade,
+  applyEnchantBook,
   () => false,
   () => false,
   () => false,
@@ -436,6 +452,12 @@ anvilState.inventory.slots[1] = { id: 'diamond', count: 1, durability: null };
 interactBlock();
 assert.equal(anvilState.inventory.slots[0].durability, 100 + Math.floor(ITEMS.diamond_sword.durability * 0.25), 'an anvil restores twenty-five percent durability with one diamond');
 assert.equal(anvilState.inventory.slots[1], null, 'repair consumes exactly one diamond');
+anvilState.inventory.slots[0] = { id: 'enchanted_book', count: 1, durability: null, enchantments: { unbreaking: 1 } };
+anvilState.inventory.slots[1] = { id: 'iron_pickaxe', count: 1, durability: 100, enchantments: { efficiency: 1 } };
+interactBlock();
+assert.equal(anvilState.inventory.slots[0], null, 'applying an enchanted book consumes the book');
+assert.equal(anvilState.inventory.slots[1].enchantments.unbreaking, 1, 'the anvil applies the book enchantment to equipment');
+assert.equal(anvilState.inventory.slots[1].enchantments.efficiency, 1, 'the anvil preserves existing equipment enchantments');
 const chestSection = source.slice(source.indexOf('function openChest'), source.indexOf('function activeTradeState'));
 const ruinChestState = {
   gameStarted: true, paused: false, chests: new Map(), exploration: { claimedRuins: [] }, saveDirty: false,

@@ -114,7 +114,12 @@ export class BoatManager {
         entity.velocityY = 0;
       } else {
         entity.velocityY = Math.max(-12, entity.velocityY - 18 * delta);
-        entity.position.y += entity.velocityY * delta;
+        const nextY = entity.position.y + entity.velocityY * delta;
+        if (world.canEntityFit(entity.position.x, nextY, entity.position.z, 0.5, 0.55)) {
+          entity.position.y = nextY;
+        } else {
+          entity.velocityY = 0;
+        }
       }
       if (occupied) {
         const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));

@@ -1,7 +1,7 @@
 import './style.css';
 import * as THREE from 'three';
 import { VoxelWorld, BLOCK, BLOCKS, WORLD_HEIGHT, TERRAIN_OFFSET, CHUNK_SIZE, VIEW_DISTANCE } from './world.js';
-import { ITEMS, RECIPES, SMELTING, Inventory, matchRecipe, recipeRequirements, consumeRecipeItems, canFitRecipe, createFurnaceState, tickFurnace, getItemIcon, splitItemStack, mergeItemDrop, ENCHANTMENTS, canEnchantStack, getEnchantCost, enchantStack, enchantmentField, getEnchantLevel } from './items.js';
+import { ITEMS, RECIPES, SMELTING, Inventory, matchRecipe, recipeRequirements, consumeRecipeItems, canFitRecipe, createFurnaceState, tickFurnace, getItemIcon, splitItemStack, mergeItemDrop, ENCHANTMENTS, canEnchantStack, getEnchantCost, enchantStack, enchantmentField, getEnchantLevel, getEnchantBookUpgrade, applyEnchantBook } from './items.js';
 import { VILLAGER_PROFESSIONS, VILLAGER_OFFERS, TRADE_LEVEL_NAMES, TRADE_LEVEL_XP, getVillagerOffers, getTradeStatus, executeVillagerTrade, getWarehouseIronPickaxeOrder, getWarehouseIronPickaxeOrderStatus, executeWarehouseIronPickaxeOrder } from './trading.js';
 import { createSurvivalState, damageSurvival, healSurvival, eatFood, fallDamage, tickSurvival, addPlayerXp, getPlayerLevel, getXpForLevel, spendPlayerLevels, MAX_HEALTH, MAX_HUNGER, MAX_OXYGEN } from './survival.js';
 import { MonsterManager, MONSTER } from './monsters.js';
@@ -23,7 +23,7 @@ const smoothstep = (min, max, value) => {
 };
 const CREATIVE_BLOCKS = Object.values(ITEMS).filter((item) => item.type === 'block');
 const CREATIVE_TOOLS = Object.values(ITEMS).filter((item) => item.type === 'tool');
-const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'potato', 'baked_potato', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'raw_chicken', 'cooked_chicken', 'raw_beef', 'cooked_beef', 'raw_fish', 'cooked_fish', 'leather', 'book', 'feather', 'flint', 'string', 'charcoal', 'map', 'boat', 'wool', 'oak_sapling', 'birch_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
+const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'potato', 'baked_potato', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'raw_chicken', 'cooked_chicken', 'raw_beef', 'cooked_beef', 'raw_fish', 'cooked_fish', 'leather', 'book', 'enchanted_book', 'feather', 'flint', 'string', 'charcoal', 'map', 'boat', 'wool', 'oak_sapling', 'birch_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
 const CREATIVE_EQUIPMENT = ['wooden_sword', 'stone_sword', 'iron_sword', 'diamond_sword', 'ruin_blade', 'bow', 'shield', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots', 'diamond_helmet', 'diamond_chestplate', 'diamond_leggings', 'diamond_boots'].map((id) => ITEMS[id]);
 const renderCreativeCards = (items) => items.map((item) => `<button class="recipe-card creative-card ${state.selectedCreativeItem === item.id ? 'active' : ''}" data-creative="${item.id}"><img src="${getItemIcon(item.id)}" alt=""><div><strong>${item.name}</strong><small>无限${item.type === 'tool' ? '工具' : '材料'}</small></div><span>+${Math.min(64, item.maxStack)}</span></button>`).join('');
 
@@ -1786,6 +1786,28 @@ function interactBlock() {
   } else if (state.target.id === BLOCK.ENCHANTING_TABLE) openEnchant();
   else if (state.target.id === BLOCK.ANVIL) {
     const stack = state.inventory.slots[state.inventory.selected];
+    if (stack?.id === 'enchanted_book') {
+      const target = [...state.inventory.slots, state.inventory.offhand, ...state.inventory.armor]
+        .find((item) => item && item !== stack && getEnchantBookUpgrade(item, stack));
+      const upgrade = target ? getEnchantBookUpgrade(target, stack) : null;
+      if (!upgrade) {
+        toast('背包中没有可应用这本书附魔的装备，或装备已有同级/更高附魔');
+        return true;
+      }
+      const cost = 3 + upgrade.level;
+      if (getPlayerLevel(state.survival.xp) < cost) {
+        toast(`应用附魔需要 ${cost} 级玩家经验`);
+        return true;
+      }
+      applyEnchantBook(target, stack);
+      spendPlayerLevels(state.survival, cost);
+      state.inventory.consumeSelected();
+      state.saveDirty = true;
+      toast(`${ITEMS[target.id].name}获得${ENCHANTMENTS[upgrade.id].name} ${upgrade.level}`);
+      playSound('pickup');
+      refreshHotbar();
+      return true;
+    }
     const upgrades = { stone_pickaxe: 'iron_pickaxe', stone_axe: 'iron_axe', stone_shovel: 'iron_shovel', stone_hoe: 'iron_hoe' };
     const output = upgrades[stack?.id];
     if (output && state.inventory.countItem('iron_ingot') >= 1) {
@@ -2620,11 +2642,12 @@ function renderTrade() {
     const locked = tradeState.level < offer.level;
     const available = status.ok;
     const direction = offer.output.id === 'emerald' ? '出售' : '购买';
+    const enchantLabel = Object.entries(offer.output.enchantments || {}).map(([id, level]) => `${ENCHANTMENTS[id]?.name || id} ${level}`).join(' · ');
     return `<button class="trade-offer${locked ? ' locked' : ''}${!available && !locked ? ' unavailable' : ''}" data-trade="${index}" aria-disabled="${!available}">
       ${tradeItemMarkup(offer.input.id, offer.input.count)}
       <span class="trade-arrow">→</span>
       ${tradeItemMarkup(offer.output.id, offer.output.count)}
-      <span class="trade-offer-copy"><strong>${direction} ${ITEMS[offer.output.id].name}</strong><small>库存 ${tradeState.stock[index]} / ${offer.stock} · ${offer.level} 级报价</small></span>
+      <span class="trade-offer-copy"><strong>${direction} ${ITEMS[offer.output.id].name}${enchantLabel ? ` · ${enchantLabel}` : ''}</strong><small>库存 ${tradeState.stock[index]} / ${offer.stock} · ${offer.level} 级报价</small></span>
       <span class="trade-status">${status.label}</span>
     </button>`;
   }).join('');
@@ -2770,7 +2793,8 @@ function closeModal() {
 function slotMarkup(stack, { container = '', index = 0, number = false, label = '', selected = false } = {}) {
   const item = stack ? ITEMS[stack.id] : null;
   const classes = `slot ${stack ? '' : 'empty'}${selected ? ' selected' : ''}`;
-  const attributes = `data-container="${container}" data-index="${index}" data-label="${label}"${item ? ` data-tooltip="${item.name}"` : ''}`;
+  const enchantText = Object.entries(stack?.enchantments || {}).map(([id, level]) => `${ENCHANTMENTS[id]?.name || id} ${level}`).join(' · ');
+  const attributes = `data-container="${container}" data-index="${index}" data-label="${label}"${item ? ` data-tooltip="${item.name}${enchantText ? ` · ${enchantText}` : ''}"` : ''}`;
   const draggable = item && !container.endsWith('output') ? 'true' : 'false';
   let content = '';
   if (item) {
@@ -3871,7 +3895,9 @@ function bindEvents() {
         state.shieldBlocking = true;
         state.mining = false;
       } else if (state.inventory.heldItem()?.id === 'map') openMap();
-      else if (state.inventory.heldItem()?.type === 'food') useSelectedFood();
+      else if (state.target?.type === 'block' && state.target.id === BLOCK.FARMLAND && ['potato', 'wheat_seeds'].includes(state.inventory.heldItem()?.id)) {
+        if (!interactBlock()) placeBlock();
+      } else if (state.inventory.heldItem()?.type === 'food') useSelectedFood();
       else if (!interactBlock()) placeBlock();
     } else if (event.button === 1) {
       event.preventDefault();
