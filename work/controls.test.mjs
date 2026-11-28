@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import { ITEMS, enchantmentField } from '../src/items.js';
+import { BLOCK, BLOCKS } from '../src/world.js';
+
+const source = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+const transferSection = source.slice(source.indexOf('function canMergeStacks'), source.indexOf('function transferArmor'));
+const transferState = {
+  modal: 'inventory',
+  activeChestKey: null,
+  activeHopperKey: null,
+  inventory: { slots: Array(36).fill(null) },
+  chests: new Map(),
+  hoppers: new Map(),
+};
+const transfer = new Function('state', 'ITEMS', 'enchantmentField', `${transferSection}; return { quickTransferInventorySlot, quickTransferContainerSlot };`)(
+  transferState, ITEMS, enchantmentField,
+);
+transferState.inventory.slots.fill({ id: 'dirt', count: 64, durability: null });
+transferState.inventory.slots[0] = { id: 'stone', count: 64, durability: null };
+transferState.inventory.slots[9] = { id: 'stone', count: 60, durability: null };
+assert.equal(transfer.quickTransferInventorySlot(0), 4, 'hotbar shift-click merges into the main inventory');
+assert.equal(transferState.inventory.slots[0].count, 60, 'hotbar shift-click keeps the untransferred remainder');
+assert.equal(transferState.inventory.slots[9].count, 64);
+transferState.inventory.slots[10] = { id: 'dirt', count: 64, durability: null };
+for (let index = 0; index < 9; index++) transferState.inventory.slots[index] = null;
+transferState.inventory.slots[9] = { id: 'cobblestone', count: 8, durability: null };
+assert.equal(transfer.quickTransferInventorySlot(9), 8, 'inventory shift-click moves items to an empty hotbar slot');
+assert.equal(transferState.inventory.slots[9], null);
+assert.equal(transferState.inventory.slots.slice(0, 9).find((stack) => stack?.id === 'cobblestone')?.count, 8);
+
+transferState.modal = 'chest';
+transferState.activeChestKey = '0,1,0';
+const chest = Array(27).fill(null);
+chest[0] = { id: 'diamond_pickaxe', count: 1, durability: 33, enchantments: { efficiency: 1 } };
+chest[1] = { id: 'stone', count: 70, durability: null };
+transferState.chests.set('0,1,0', chest);
+transferState.inventory.slots.fill(null);
+assert.equal(transfer.quickTransferContainerSlot('chest', 0), 1, 'chest shift-click moves equipment into the player inventory');
+assert.deepEqual(transferState.inventory.slots[0], { id: 'diamond_pickaxe', count: 1, durability: 33, enchantments: { efficiency: 1 } });
+assert.equal(chest[0], null);
+transferState.inventory.slots.fill({ id: 'dirt', count: 64, durability: null });
+transferState.inventory.slots[1] = null;
+assert.equal(transfer.quickTransferContainerSlot('chest', 1), 64, 'chest shift-click fills available inventory stacks first');
+assert.equal(chest[1].count, 6, 'a full destination preserves the remaining chest stack');
+assert.equal(transferState.inventory.countItem, undefined, 'the transfer helper does not depend on inventory convenience methods');
+assert.match(source, /event\.shiftKey && \['inventory', 'chest', 'hopper'\]\.includes\(container\)[\s\S]*?quickTransferInventorySlot/, 'inventory clicks route shift actions through scene-aware quick transfer');
+
+const interactSection = source.slice(source.indexOf('function interactBlock'), source.indexOf('function toggleDoor'));
+let placements = 0;
+let chestOpens = 0;
+let hopperOpens = 0;
+const blockState = { facing: 0 };
+const interactionState = {
+  target: { type: 'block', id: BLOCK.CHEST, x: 1, y: 2, z: 3 },
+  inventory: { heldItem: () => ({ type: 'block' }) },
+  hoppers: new Map([['1,2,3', { facing: 0 }]]),
+  world: { getBlockState: () => blockState, rebuildChunksAroundBlock() {} },
+  saveDirty: false,
+};
+const interactionKeys = new Set(['ShiftLeft']);
+const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'keys', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBucket', 'placeBlock', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'openHopper', 'openAnvilEnchant', 'sleepInBed', 'toggleDoor', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
+  interactionState, BLOCK, BLOCKS, interactionKeys, () => false, () => false, () => false, () => false,
+  () => { placements++; }, () => {}, () => {}, () => {}, () => { chestOpens++; }, () => { hopperOpens++; }, () => {}, () => {}, () => {}, () => {}, () => {}, () => {},
+);
+assert.equal(interactBlock(), true);
+assert.equal(placements, 1, 'shift right-click with a block places against a chest surface');
+assert.equal(chestOpens, 0, 'shift placement does not open the chest');
+interactionKeys.clear();
+interactBlock();
+assert.equal(chestOpens, 1, 'ordinary right-click still opens the chest');
+interactionState.target.id = BLOCK.HOPPER;
+interactionState.inventory.heldItem = () => null;
+interactionKeys.add('ShiftLeft');
+interactBlock();
+assert.equal(interactionState.hoppers.get('1,2,3').facing, 1, 'empty-handed shift right-click still rotates a hopper');
+assert.equal(blockState.facing, 1, 'hopper rotation persists to the block state');
+
+const movementSection = source.slice(source.indexOf('function collidesPlayer'), source.indexOf('function updateCamera'));
+function createMovementState({ water = false, climbing = false } = {}) {
+  const player = {
+    position: new THREE.Vector3(0.5, 50, 0.5), velocityY: 0, grounded: true, wasGrounded: true,
+    peakY: -Infinity, climbing: false, attackTimer: 0, yaw: 0, pitch: 0, bobPhase: 0, moving: false,
+  };
+  const state = {
+    gameStarted: true, paused: false, modal: null, survival: { dead: false }, mode: 'survival', ridingBoat: null,
+    bowCharging: false, bowCharge: 0, mining: false, jumpQueued: false, world: null,
+  };
+  state.world = {
+    canPlayerFit(x, y) { return y >= 50 && y < 60; },
+    blocksMovement(_x, y) { return y < 50; },
+    isClimbable() { return climbing; },
+    getBlock(_x, y) { return water && y === 50 ? 1 : 0; },
+  };
+  const keys = new Set();
+  const update = new Function('state', 'player', 'keys', 'THREE', 'clamp', 'BLOCK', 'boatManager', 'tickSurvival', 'fallDamage', 'hurtPlayer', 'killPlayer', 'updateCamera', `${movementSection}; return updatePlayer;`)(
+    state, player, keys, THREE, (value, min, max) => Math.max(min, Math.min(max, value)), { WATER: 1 },
+    { entities: [] }, () => [], () => 0, () => {}, () => {}, () => {},
+  );
+  return { state, player, keys, update };
+}
+
+function jumpApex(secondJumpAt = null) {
+  const scenario = createMovementState();
+  scenario.state.jumpQueued = true;
+  scenario.update(1 / 60);
+  assert.equal(scenario.player.grounded, false, 'taking off clears grounded immediately');
+  let apex = scenario.player.position.y;
+  for (let frame = 1; frame <= 120; frame++) {
+    if (secondJumpAt !== null && frame === secondJumpAt) scenario.state.jumpQueued = true;
+    scenario.update(1 / 60);
+    apex = Math.max(apex, scenario.player.position.y);
+  }
+  return { apex, scenario };
+}
+const single = jumpApex();
+const doubleAttempt = jumpApex(11);
+assert.ok(Math.abs(single.apex - doubleAttempt.apex) < 1e-9, 'a second space press about 180ms after takeoff does not increase apex');
+assert.equal(doubleAttempt.scenario.player.grounded, true, 'normal falling restores grounded on a standable surface');
+doubleAttempt.scenario.state.jumpQueued = true;
+doubleAttempt.scenario.update(1 / 60);
+assert.ok(doubleAttempt.scenario.player.velocityY > 7, 'jumping works again after landing');
+
+const water = createMovementState({ water: true });
+water.player.grounded = false;
+water.state.jumpQueued = true;
+water.update(1 / 60);
+assert.ok(water.player.velocityY > 4 && water.player.velocityY < 5, 'water movement keeps its swim-up impulse');
+const climb = createMovementState({ climbing: true });
+climb.keys.add('KeyW');
+climb.state.jumpQueued = true;
+climb.update(1 / 60);
+assert.ok(Math.abs(climb.player.velocityY - 3.2) < 1e-9, 'climbing keeps its climb speed instead of jumping');
+assert.equal(climb.state.jumpQueued, false);
+console.log('Control tests passed: shift transfer conservation, metadata, single-jump apex, landing re-jump, swimming and climbing.');

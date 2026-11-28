@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { createFurnaceState, tickFurnace, ITEMS, matchRecipe, recipeRequirements, consumeRecipeItems, enchantmentField, ENCHANTMENTS, canEnchantStack, getEnchantBookUpgrade, applyEnchantBook } from '../src/items.js';
+import { createFurnaceState, tickFurnace, ITEMS, Inventory, matchRecipe, recipeRequirements, consumeRecipeItems, enchantmentField, ENCHANTMENTS, canEnchantStack, getEnchantBookUpgrade, applyEnchantBook } from '../src/items.js';
 import { createFishingState } from '../src/fishing.js';
 
 function damageTestStack(stack) {
@@ -340,11 +340,13 @@ assert.match(source, /data-quest="choose-warehouse"/, 'the player can choose the
 assert.match(source, /prepareVillageMine\(village\)/, 'accepting the commission marks a real mine entrance');
 assert.match(source, /repairVillageMine\(questVillage\)/, 'delivering materials repairs the marked mine');
 const craftSection = source.slice(source.indexOf('function takeCraftOutput'), source.indexOf('function fillSelectedRecipe'));
-const craftState = { craftSize: 2, craftSlots: Array(4).fill(null), inventory: { cursor: null }, saveDirty: false };
+const craftInventory = new Inventory();
+craftInventory.slots.fill(null);
+const craftState = { craftSize: 2, craftSlots: Array(4).fill(null), inventory: craftInventory, saveDirty: false };
 const craftToasts = [];
-const takeCraftOutput = new Function('state', 'ITEMS', 'matchRecipe', 'recipeRequirements', 'consumeRecipeItems', 'isRecipeUnlocked', 'toast', 'playSound', 'renderInventory', `${craftSection}; return takeCraftOutput;`)(
+const takeCraftOutput = new Function('state', 'ITEMS', 'matchRecipe', 'recipeRequirements', 'consumeRecipeItems', 'isRecipeUnlocked', 'toast', 'playSound', 'renderInventory', 'refreshHotbar', `${craftSection}; return takeCraftOutput;`)(
   craftState, ITEMS, matchRecipe, recipeRequirements, consumeRecipeItems, () => true,
-  (message) => craftToasts.push(message), () => {}, () => {},
+  (message) => craftToasts.push(message), () => {}, () => {}, () => {},
 );
 craftState.craftSlots[0] = { id: 'log', count: 64, durability: null };
 craftState.craftSlots[3] = { id: 'diamond', count: 3, durability: null };
@@ -358,8 +360,21 @@ assert.equal(craftState.craftSlots[0].count, 63, 'crafting consumes only the req
 craftState.craftSlots = [{ id: 'planks', count: 8, durability: null }, null, { id: 'planks', count: 8, durability: null }, null];
 craftState.inventory.cursor = null;
 takeCraftOutput(true);
-assert.equal(craftState.inventory.cursor.count, 32, 'shift crafting performs every complete recipe');
+assert.equal(craftState.inventory.cursor, null, 'shift crafting deposits directly into the inventory');
+assert.equal(craftState.inventory.countItem('stick'), 32, 'shift crafting performs every complete recipe');
 assert.equal((craftState.craftSlots[0]?.count || 0) + (craftState.craftSlots[2]?.count || 0), 0, 'shift crafting conserves all remaining ingredients');
+craftInventory.slots.fill(null);
+craftState.craftSlots = [{ id: 'planks', count: 2, durability: null }, { id: 'planks', count: 1, durability: null }, { id: 'planks', count: 2, durability: null }, { id: 'planks', count: 1, durability: null }];
+takeCraftOutput(true);
+assert.equal(craftInventory.countItem('crafting_table'), 1, 'the 2,1 / 2,1 plank layout crafts exactly one workbench');
+assert.equal(craftState.craftSlots.reduce((sum, stack) => sum + (stack?.count || 0), 0), 2, 'the incomplete second layout leaves exactly two planks in the crafting grid');
+assert.deepEqual(craftState.craftSlots.map((stack) => stack?.count || 0), [1, 0, 1, 0], 'shift crafting stops as soon as the current recipe disappears');
+craftInventory.slots.fill(null);
+craftInventory.slots.fill({ id: 'stone', count: 64, durability: null });
+craftState.craftSlots = Array.from({ length: 4 }, () => ({ id: 'planks', count: 1, durability: null }));
+takeCraftOutput(true);
+assert.equal(craftInventory.countItem('crafting_table'), 0, 'a full inventory receives no output');
+assert.deepEqual(craftState.craftSlots.map((stack) => stack.count), [1, 1, 1, 1], 'a full inventory never deducts crafting materials');
 craftState.craftSize = 3;
 craftState.craftSlots = Array(9).fill(null);
 craftState.craftSlots[0] = { id: 'wheat', count: 3, durability: null };
@@ -402,6 +417,7 @@ const anvilState = {
     selected: 0,
     offhand: null,
     armor: [null, null, null, null],
+    heldItem() { const stack = this.slots[this.selected]; return stack ? { ...ITEMS[stack.id], ...stack } : null; },
     countItem(id) { return this.slots.filter((stack) => stack?.id === id).reduce((sum, stack) => sum + stack.count, 0); },
     consumeSelected() {
       const stack = this.slots[this.selected];
@@ -486,9 +502,9 @@ const manualAnvilUi = {
   anvilBook: { innerHTML: '' }, anvilTargets: { innerHTML: '' }, anvilPreview: { innerHTML: '' }, anvilConfirm: { disabled: true },
 };
 const manualAnvilToasts = [];
-const manualAnvil = new Function('state', 'ITEMS', 'ENCHANTMENTS', 'canEnchantStack', 'getEnchantBookUpgrade', 'applyEnchantBook', 'getPlayerLevel', 'spendPlayerLevels', 'getItemIcon', 'ui', 'document', 'toast', 'playSound', 'refreshHotbar', 'closeModal', `${anvilLogicSection}; return { openAnvilEnchant, selectAnvilTarget, confirmAnvilEnchant };`)(
+const manualAnvil = new Function('state', 'ITEMS', 'ENCHANTMENTS', 'canEnchantStack', 'getEnchantBookUpgrade', 'applyEnchantBook', 'getPlayerLevel', 'spendPlayerLevels', 'getItemIcon', 'clamp', 'ui', 'document', 'toast', 'playSound', 'refreshHotbar', 'closeModal', `${anvilLogicSection}; return { openAnvilEnchant, selectAnvilTarget, confirmAnvilEnchant };`)(
   manualAnvilState, ITEMS, ENCHANTMENTS, canEnchantStack, getEnchantBookUpgrade, applyEnchantBook,
-  getPlayerLevel, spendPlayerLevels, (id) => id, manualAnvilUi, { pointerLockElement: null },
+  getPlayerLevel, spendPlayerLevels, (id) => id, (value, min, max) => Math.max(min, Math.min(max, value)), manualAnvilUi, { pointerLockElement: null },
   (message) => manualAnvilToasts.push(message), () => {}, () => {}, () => { manualAnvilState.modal = null; manualAnvilState.anvil = null; },
 );
 manualAnvil.openAnvilEnchant();

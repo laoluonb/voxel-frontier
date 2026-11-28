@@ -920,7 +920,11 @@ function updatePlayer(delta) {
   } else {
     if (state.jumpQueued) {
       if (inWater) player.velocityY = 4.6;
-      else if (player.grounded) player.velocityY = 8.1;
+      else if (player.grounded) {
+        player.velocityY = 8.1;
+        player.grounded = false;
+        player.peakY = player.position.y;
+      }
       state.jumpQueued = false;
     }
     player.velocityY -= (inWater ? 5.5 : 22) * delta;
@@ -1801,13 +1805,19 @@ function interactBlock() {
   if (usePotato()) return true;
   if (useWheatSeeds()) return true;
   if (useBucket()) return true;
+  const shiftHeld = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const held = state.inventory.heldItem();
+  if (shiftHeld && held?.type === 'block' && [BLOCK.CHEST, BLOCK.FURNACE, BLOCK.HOPPER].includes(state.target.id)) {
+    placeBlock();
+    return true;
+  }
   const definition = BLOCKS[state.target.id];
   if (!definition?.interactive) return false;
   if (state.target.id === BLOCK.CRAFTING_TABLE) openInventory(3);
   else if (state.target.id === BLOCK.FURNACE) openFurnace(state.target.x, state.target.y, state.target.z);
   else if (state.target.id === BLOCK.CHEST) openChest(state.target.x, state.target.y, state.target.z);
   else if (state.target.id === BLOCK.HOPPER) {
-    if (keys.has('ShiftLeft') || keys.has('ShiftRight')) {
+    if (shiftHeld && !held) {
       const key = `${state.target.x},${state.target.y},${state.target.z}`;
       const hopper = state.hoppers.get(key);
       if (!hopper) return true;
@@ -2512,8 +2522,10 @@ function renderAnvilEnchant() {
     const selected = session.target?.container === container && session.target.index === index;
     const incompatible = !upgrade && !Object.entries(book.enchantments || {}).some(([id]) => canEnchantStack(stack, id));
     const status = upgrade ? `可附魔 · ${ENCHANTMENTS[upgrade.id].name} ${upgrade.level}` : incompatible ? '附魔不兼容' : '已有同级或更高附魔';
-    return `<button class="anvil-target${selected ? ' selected' : ''}" data-anvil-container="${container}" data-anvil-index="${index}"${upgrade ? '' : ' disabled'}>
-      <img src="${getItemIcon(stack.id)}" alt=""><span><strong>${ITEMS[stack.id].name}</strong><small>${location} · ${anvilEnchantSummary(stack)}</small></span><b>${status}</b>
+    const maxDurability = ITEMS[stack.id].durability;
+    const durability = clamp(stack.durability ?? maxDurability, 0, maxDurability);
+    return `<button class="anvil-target${selected ? ' selected' : ''}" data-anvil-container="${container}" data-anvil-index="${index}" aria-pressed="${selected}"${upgrade ? '' : ' disabled'}>
+      <img src="${getItemIcon(stack.id)}" alt=""><span><strong>${ITEMS[stack.id].name}</strong><small>${location}</small><small>耐久 ${durability} / ${maxDurability} · ${anvilEnchantSummary(stack)}</small></span><b>${selected ? '已选择 · ' : ''}${status}</b>
     </button>`;
   }).join('') || '<p class="help-note">背包、副手和装备槽中没有可附魔的装备。</p>';
   const target = anvilTargetStack(session.target);
@@ -2526,7 +2538,7 @@ function renderAnvilEnchant() {
   else if (!upgrade) ui.anvilPreview.innerHTML = `<strong>${ITEMS[target.id].name}无法应用这本书</strong><span>附魔不兼容，或已有同级 / 更高等级。</span>`;
   else {
     const result = { ...target.enchantments, [upgrade.id]: upgrade.level };
-    ui.anvilPreview.innerHTML = `<strong>${ITEMS[target.id].name} · ${ENCHANTMENTS[upgrade.id].name} ${upgrade.level}</strong><span>当前：${anvilEnchantSummary(target)}</span><span>结果：${anvilEnchantSummary({ enchantments: result })}</span><b class="${levels < cost ? 'missing' : ''}">消耗 ${cost} 级 · 当前 ${levels} 级</b>`;
+    ui.anvilPreview.innerHTML = `<strong>本次选中：${ITEMS[target.id].name} · ${ENCHANTMENTS[upgrade.id].name} ${upgrade.level}</strong><span>当前：${anvilEnchantSummary(target)}</span><span>结果：${anvilEnchantSummary({ enchantments: result })}</span><b class="${levels < cost ? 'missing' : ''}">消耗 ${cost} 级 · 当前 ${levels} 级</b>`;
   }
 }
 
@@ -3178,6 +3190,57 @@ function transferSlot(array, index, rightClick = false) {
   transferStack(() => array[index], (stack) => { array[index] = stack; }, rightClick);
 }
 
+function canMergeStacks(a, b) {
+  return a.id === b.id
+    && a.durability === b.durability
+    && JSON.stringify(enchantmentField(a.enchantments)) === JSON.stringify(enchantmentField(b.enchantments));
+}
+
+function quickMoveIntoSlots(stack, slots, indexes) {
+  const item = ITEMS[stack.id];
+  let remaining = stack.count;
+  for (const index of indexes) {
+    if (!remaining) break;
+    const target = slots[index];
+    if (!target) {
+      const count = Math.min(item.maxStack, remaining);
+      slots[index] = { ...stack, count, ...enchantmentField(stack.enchantments) };
+      remaining -= count;
+    } else if (target.count < item.maxStack && canMergeStacks(stack, target)) {
+      const count = Math.min(item.maxStack - target.count, remaining);
+      target.count += count;
+      remaining -= count;
+    }
+  }
+  const moved = stack.count - remaining;
+  stack.count = remaining;
+  return moved;
+}
+
+function quickTransferInventorySlot(index) {
+  const stack = state.inventory.slots[index];
+  if (!stack) return 0;
+  const external = state.modal === 'chest' ? state.chests.get(state.activeChestKey)
+    : state.modal === 'hopper' ? state.hoppers.get(state.activeHopperKey)?.slots
+      : null;
+  const indexes = external ? external.map((_, slotIndex) => slotIndex)
+    : index < 9 ? Array.from({ length: 27 }, (_, slotIndex) => slotIndex + 9)
+      : Array.from({ length: 9 }, (_, slotIndex) => slotIndex);
+  const moved = quickMoveIntoSlots(stack, external || state.inventory.slots, indexes);
+  if (stack.count <= 0) state.inventory.slots[index] = null;
+  return moved;
+}
+
+function quickTransferContainerSlot(container, index) {
+  const slots = container === 'chest' ? state.chests.get(state.activeChestKey)
+    : state.hoppers.get(state.activeHopperKey)?.slots;
+  const stack = slots?.[index];
+  if (!stack) return 0;
+  const moved = quickMoveIntoSlots(stack, state.inventory.slots, Array.from({ length: 36 }, (_, slotIndex) => slotIndex));
+  if (stack.count <= 0) slots[index] = null;
+  return moved;
+}
+
 function transferArmor(index, rightClick = false) {
   transferStack(
     () => state.inventory.armor[index],
@@ -3195,22 +3258,43 @@ function takeCraftOutput(shift = false) {
   const size = state.craftSize;
   let recipe = matchRecipe(state.craftSlots.slice(0, size * size), size);
   if (!recipe || !isRecipeUnlocked(recipe)) return;
+  if (shift) {
+    const outputId = recipe.result.id;
+    let crafted = 0;
+    while (recipe && recipe.result.id === outputId) {
+      const outputCount = recipe.result.count;
+      if (!state.inventory.canAddItem(outputId, outputCount)) {
+        if (crafted) toast('背包容量不足，批量合成已停止');
+        else toast('背包容量不足，无法放入合成产物', 'error');
+        break;
+      }
+      const grid = state.craftSlots.slice(0, size * size);
+      if (!consumeRecipeItems(grid, recipe)) break;
+      state.inventory.addItem(outputId, outputCount, ITEMS[outputId].durability || null);
+      state.craftSlots.splice(0, size * size, ...grid);
+      crafted++;
+      recipe = matchRecipe(state.craftSlots.slice(0, size * size), size);
+    }
+    if (crafted) {
+      playSound('click');
+      state.saveDirty = true;
+      renderInventory();
+      refreshHotbar();
+    }
+    return;
+  }
   const result = ITEMS[recipe.result.id];
   if (state.inventory.cursor && (state.inventory.cursor.id !== result.id || state.inventory.cursor.count >= result.maxStack)) {
     toast('手中的物品无法接收该产物', 'error');
     return;
   }
-  do {
-    const outputCount = recipe.result.count;
-    if ((state.inventory.cursor?.count || 0) + outputCount > result.maxStack) break;
-    if (state.inventory.cursor) state.inventory.cursor.count += outputCount;
-    else state.inventory.cursor = { id: result.id, count: outputCount, durability: ITEMS[result.id].durability || null };
-    const grid = state.craftSlots.slice(0, size * size);
-    consumeRecipeItems(grid, recipe);
-    state.craftSlots.splice(0, size * size, ...grid);
-    recipe = matchRecipe(state.craftSlots.slice(0, size * size), size);
-    if (!shift) break;
-  } while (recipe);
+  const outputCount = recipe.result.count;
+  if ((state.inventory.cursor?.count || 0) + outputCount > result.maxStack) return;
+  if (state.inventory.cursor) state.inventory.cursor.count += outputCount;
+  else state.inventory.cursor = { id: result.id, count: outputCount, durability: ITEMS[result.id].durability || null };
+  const grid = state.craftSlots.slice(0, size * size);
+  consumeRecipeItems(grid, recipe);
+  state.craftSlots.splice(0, size * size, ...grid);
   playSound('click');
   state.saveDirty = true;
   renderInventory();
@@ -3416,6 +3500,16 @@ function handleInventoryClick(event) {
       playSound('pickup');
       renderInventory();
     } else if (state.inventory.cursor) toast('请先放下手中的物品');
+    return;
+  }
+  if (event.shiftKey && ['inventory', 'chest', 'hopper'].includes(container)) {
+    const moved = container === 'inventory' ? quickTransferInventorySlot(index)
+      : container === 'chest' ? quickTransferContainerSlot('chest', index)
+        : quickTransferContainerSlot('hopper', index);
+    if (moved) playSound('pickup');
+    state.saveDirty = true;
+    renderInventory();
+    refreshHotbar();
     return;
   }
   if (container === 'inventory') transferSlot(state.inventory.slots, index, event.button === 2);
