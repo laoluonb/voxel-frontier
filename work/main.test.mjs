@@ -70,6 +70,9 @@ assert.deepEqual(runIronPickup({ leftover: 1, phase: 'smelting' }).toasts, [], '
 assert.deepEqual(runIronPickup({ mode: 'creative' }).events, [], 'creative pickups do not advance survival quests');
 
 assert.match(source, /spawnItemDrop\(stack\.id, stack\.count, x, y, z, stack\.durability, false\)/, 'save loading must disable runtime drop merging');
+assert.match(source, /chickens: chickenManager\.serialize\(\)/, 'chicken state is included in world saves');
+assert.match(source, /chickenManager\.restore\(save\?\.chickens\)/, 'chicken state is restored from world saves');
+assert.match(source, /function feedChicken[\s\S]*?wheat_seeds/, 'chickens are bred with renewable wheat seeds');
 assert.match(source, /delay: drop\.delay/, 'save serialization includes pickup delay');
 assert.match(source, /grounded: drop\.grounded/, 'save serialization includes grounded state');
 assert.match(source, /drop\.delay = clamp\(Number\(data\.delay\)/, 'save loading restores pickup delay');
@@ -96,7 +99,7 @@ assert.match(canvasMouseHandler, /state\.target\?\.type === 'monster' \|\| state
 assert.match(canvasMouseHandler, /if \(!interactBlock\(\)\) placeBlock\(\)/, 'unlocked canvas clicks can still interact and place');
 const canvasMouseCallback = canvasMouseHandler.match(/addEventListener\('mousedown', (\(event\) => \{[\s\S]*?\n  \})\);/)?.[1];
 assert.ok(canvasMouseCallback, 'the canvas mouse handler can be isolated for behavioral testing');
-const inputState = { gameStarted: true, paused: false, modal: null, survival: { dead: false }, inventory: { heldItem: () => null }, mining: false, mineProgress: 0, mineTargetKey: '', target: null };
+const inputState = { gameStarted: true, paused: false, modal: null, survival: { dead: false }, shieldBlocking: false, inventory: { heldItem: () => null, offhand: null }, mining: false, mineProgress: 0, mineTargetKey: '', target: null };
 const inputCalls = [];
 const handleCanvasMouseDown = new Function('state', 'requestPointerLock', 'interactBlock', 'placeBlock', 'pickBlock', 'attackMonster', 'useSelectedFood', 'startBowCharge', 'activeShieldStack', 'BLOCKS', 'toast', `return ${canvasMouseCallback};`)(
   inputState,
@@ -115,6 +118,16 @@ handleCanvasMouseDown({ button: 0, preventDefault() {} });
 assert.equal(inputState.mining, true, 'left clicks begin mining without pointer lock');
 handleCanvasMouseDown({ button: 2, preventDefault() {} });
 assert.deepEqual(inputCalls, ['interact', 'place'], 'right clicks interact and place without requesting a lock');
+inputCalls.length = 0;
+inputState.inventory.offhand = { id: 'shield', durability: 336 };
+handleCanvasMouseDown({ button: 2, preventDefault() {} });
+assert.deepEqual(inputCalls, ['interact', 'place'], 'an offhand shield never steals right-click placement or interaction');
+assert.equal(inputState.shieldBlocking, false, 'an offhand shield does not raise from a normal right click');
+inputState.inventory.heldItem = () => ({ id: 'shield', durability: 336 });
+inputCalls.length = 0;
+handleCanvasMouseDown({ button: 2, preventDefault() {} });
+assert.equal(inputState.shieldBlocking, true, 'a main-hand shield raises on right click');
+assert.deepEqual(inputCalls, [], 'raising a main-hand shield does not place a block');
 inputCalls.length = 0;
 handleCanvasMouseDown({ button: 1, preventDefault() {} });
 assert.deepEqual(inputCalls, ['pick'], 'middle clicks pick blocks without requesting a lock');
@@ -382,6 +395,7 @@ assert.match(source, /const DAY_LENGTH_SECONDS = 1800;/, 'a full day lasts 30 re
 assert.match(source, /state\.timeOfDay \+= delta \/ DAY_LENGTH_SECONDS;/, 'environment time uses the slower day length');
 const bedSection = source.slice(source.indexOf('function isNightTime'), source.indexOf('function interactBlock'));
 const bedCropUpdates = [];
+const bedCaneUpdates = [];
 const bedSaplingUpdates = [];
 let bedCropGrowth = 30;
 const bedState = {
@@ -392,6 +406,7 @@ const bedState = {
       bedCropUpdates.push(seconds);
       bedCropGrowth += seconds;
     },
+    updateCane(seconds) { bedCaneUpdates.push(seconds); },
     updateSaplings(seconds) { bedSaplingUpdates.push(seconds); },
   },
 };
@@ -407,6 +422,7 @@ assert.equal(bedState.timeOfDay, 0.26, 'sleeping advances to morning');
 assert.equal(bedState.day, 4, 'sleeping increments the day');
 assert.equal(bedCropUpdates.length, 1, 'pre-midnight sleep updates crops once');
 assert.ok(Math.abs(bedCropUpdates[0] - 828) < 1e-9, 'pre-midnight sleep advances crops by the exact skipped time');
+assert.deepEqual(bedCaneUpdates, bedCropUpdates, 'sleep advances sugarcane by the same skipped duration');
 assert.ok(bedCropGrowth >= 120, 'a 30-second seedling matures after sleeping through the night');
 assert.deepEqual(bedState.respawn, { x: 4.5, y: 9, z: 12.5 }, 'sleeping still records the bed respawn');
 bedState.timeOfDay = 0.34;
@@ -1043,6 +1059,8 @@ assert.deepEqual(runWheatBreak(28, { mature: false }), [['wheat_seeds', 1], ['di
 assert.deepEqual(runWheatBreak(27, { mode: 'creative' }), [['wheat', 2], ['wheat_seeds', 1]], 'creative wheat harvest returns both wheat and seeds');
 assert.deepEqual(runWheatBreak(27, { mode: 'creative', mature: false }), [['wheat_seeds', 1]], 'creative seedling harvest returns seeds for replanting');
 assert.match(source, /if \(!state\.paused && !state\.modal && !state\.survival\.dead\) \{\s*if \(state\.world\?\.updateCrops\(delta\)\) state\.saveDirty = true;/, 'active frames advance and persist crop growth while paused, modal and death frames stop');
+assert.match(source, /if \(state\.world\?\.updateCane\(delta\)\) state\.saveDirty = true;/, 'active frames advance and persist sugarcane growth');
+assert.match(source, /caneBaseY < target\.y[\s\S]*?setBlock\(target\.x, caneBaseY, target\.z, BLOCK\.SUGARCANE, \{ caneGrowth: 0 \}\)/, 'harvesting upper cane leaves the base and resets its regrowth');
 assert.match(source, /const cropMature = cropStage && state\.world\.isCropMature\(target\.x, cropY, target\.z\);[\s\S]*?setBlock\(target\.x, target\.y, target\.z, BLOCK\.AIR\)/, 'crop maturity is captured before removing its growth state');
 assert.match(source, /Math\.abs\(event\.movementX\) > maxMovement/, 'pointer-lock movement spikes are ignored');
 
@@ -1127,9 +1145,10 @@ const attackHits = [];
 const attackMessages = [];
 const attackPlayer = { position: new THREE.Vector3(), attackTimer: 0 };
 const attackCamera = { position: new THREE.Vector3(), getWorldDirection(direction) { direction.set(0, 0, -1); } };
-const attackRuntime = new Function('state', 'player', 'camera', 'monsterManager', 'sheepManager', 'MONSTER', 'ITEMS', 'raycasterDirection', 'spawnParticles', 'playSound', 'toast', 'refreshHotbar', 'updateTarget', `${attackFunction}; return attackMonster;`)(
+const attackRuntime = new Function('state', 'player', 'camera', 'monsterManager', 'sheepManager', 'chickenManager', 'MONSTER', 'ITEMS', 'raycasterDirection', 'spawnParticles', 'playSound', 'toast', 'refreshHotbar', 'updateTarget', `${attackFunction}; return attackMonster;`)(
   attackState, attackPlayer, attackCamera,
   { raycast: () => ({ type: 'monster', entity: { position: new THREE.Vector3() } }), hit(entity, damage) { attackHits.push(damage); return { applied: damage, died: false }; } },
+  { raycast: () => null },
   { raycast: () => null },
   { name: '荒野腐尸' }, ITEMS, new THREE.Vector3(), () => {}, () => {}, (message) => attackMessages.push(message), () => {}, () => {},
 );
@@ -1169,6 +1188,7 @@ const shieldRuntime = new Function('state', 'player', 'camera', 'raycasterDirect
 assert.equal(shieldRuntime(4, '近战攻击', new THREE.Vector3(0, 0, -2)).applied, 0, 'a raised shield blocks damage from the front');
 assert.equal(shieldState.inventory.slots[0].durability, 335, 'blocking consumes shield durability');
 assert.equal(shieldRuntime(4, '背后攻击', new THREE.Vector3(0, 0, 2)).applied, 4, 'attacks from behind still damage the player');
+assert.match(source, /onAttack: \(damage, source\) => hurtPlayer\(damage, MONSTER\.name, source\)/, 'monster attacks pass a text reason and vector source into shield damage handling');
 
 const deathFunctions = source.slice(source.indexOf('function findSafeStandingPoint'), source.indexOf('function returnToRespawn'));
 const deathDrops = [];
@@ -1271,4 +1291,4 @@ assert.equal(bucketState.inventory.slots[0].id, 'water_bucket', 'rejected pourin
 assert.match(source, /if \(state\.world\?\.updateSaplings\(delta\)\) state\.saveDirty = true;/, 'active frames advance and persist sapling growth');
 assert.match(source, /state\.world\.updateSaplings\(skippedSeconds\);/, 'sleep advances sapling growth by the skipped duration');
 
-console.log('Main integration tests passed: saves, interactions, commissions, creative tools, dragging, furnaces, crop conservation and expansion, camera filtering, survival, armor, combat, death drops/respawn, two-voxel doors, finite bucket water, sneak edge safety and navigation toggles.');
+console.log('Main integration tests passed: saves, interactions, commissions, creative tools, dragging, furnaces, crop and sugarcane conservation, shield input, camera filtering, survival, armor, combat, death drops/respawn, two-voxel doors, finite bucket water, sneak edge safety and navigation toggles.');

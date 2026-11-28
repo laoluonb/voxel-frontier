@@ -61,7 +61,7 @@ export class ArrowManager {
     this.arrows.splice(index, 1);
   }
 
-  update(delta, world, player, monsterManager, sheepManager) {
+  update(delta, world, player, monsterManager, sheepManager, chickenManager) {
     for (let index = this.arrows.length - 1; index >= 0; index--) {
       const arrow = this.arrows[index];
       arrow.age += delta;
@@ -82,7 +82,11 @@ export class ArrowManager {
         }
         for (const entity of sheepManager?.entities || []) {
           const distance = intersectsEntity(ray, entity, length, entity.baby);
-          if (distance !== null && (!nearest || distance < nearest.distance)) nearest = { distance, type: 'animal', entity };
+          if (distance !== null && (!nearest || distance < nearest.distance)) nearest = { distance, type: 'animal', entity, manager: sheepManager };
+        }
+        for (const entity of chickenManager?.entities || []) {
+          const distance = intersectsEntity(ray, entity, length, entity.baby);
+          if (distance !== null && (!nearest || distance < nearest.distance)) nearest = { distance, type: 'animal', entity, manager: chickenManager };
         }
       }
       if (nearest?.type === 'player') {
@@ -91,7 +95,7 @@ export class ArrowManager {
         continue;
       }
       if (nearest?.type === 'monster' || nearest?.type === 'animal') {
-        const manager = nearest.type === 'monster' ? monsterManager : sheepManager;
+        const manager = nearest.type === 'monster' ? monsterManager : nearest.manager || sheepManager;
         const result = manager.hit(nearest.entity, arrow.damage, arrow.owner === 'player' ? player : nearest.entity.position);
         this.hooks.onEntityHit?.(nearest.type, nearest.entity, arrow, result);
         this.remove(index);

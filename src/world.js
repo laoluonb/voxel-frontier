@@ -11,6 +11,8 @@ export const LEGACY_WORLD_HEIGHT = 40;
 export const VILLAGE_SPACING = CHUNK_SIZE * 6;
 export const VILLAGE_RADIUS = 38;
 export const CROP_GROWTH_SECONDS = 120;
+export const CANE_GROWTH_SECONDS = 90;
+const CANE_MAX_HEIGHT = 3;
 const SAPLING_GROWTH_SECONDS = 180;
 
 const ATLAS_COLUMNS = 8;
@@ -651,6 +653,7 @@ export class VoxelWorld {
     this.activeWater = new Map();
     this.waterTimer = 0;
     this.cropGrowth = new Map();
+    this.caneGrowth = new Map();
     this.saplingGrowth = new Map();
     this.chunkCenter = null;
     this.desiredChunks = [];
@@ -731,6 +734,11 @@ export class VoxelWorld {
 
   inBounds(x, y, z) {
     return Number.isFinite(x) && Number.isFinite(z) && Number.isInteger(y) && y >= 0 && y < WORLD_HEIGHT;
+  }
+
+  isChunkLoaded(x, z) {
+    const [cx, cz] = this.chunkCoords(x, z);
+    return this.chunks.has(this.chunkKey(cx, cz));
   }
 
   getBlock(x, y, z) {
@@ -1521,6 +1529,12 @@ export class VoxelWorld {
     } else {
       this.cropGrowth.delete(cropKey);
     }
+    if (id === BLOCK.SUGARCANE && this.getBlock(x, y - 1, z) !== BLOCK.SUGARCANE) {
+      if (Number.isFinite(options.caneGrowth)) this.caneGrowth.set(cropKey, clamp(options.caneGrowth, 0, CANE_GROWTH_SECONDS));
+      else if (!this.caneGrowth.has(cropKey)) this.caneGrowth.set(cropKey, 0);
+    } else {
+      this.caneGrowth.delete(cropKey);
+    }
     const saplingKey = `${x},${y},${z}`;
     if (id === BLOCK.SAPLING) {
       if (Number.isFinite(options.saplingGrowth)) this.saplingGrowth.set(saplingKey, clamp(options.saplingGrowth, 0, SAPLING_GROWTH_SECONDS));
@@ -1538,6 +1552,33 @@ export class VoxelWorld {
     this.waterTimer = 0;
     let changed = false;
     let spread = 0;
+    const connectedWater = new Set();
+    const waterQueue = [];
+    for (const [key, level] of this.activeWater) {
+      if (level !== 7) continue;
+      connectedWater.add(key);
+      waterQueue.push(key);
+    }
+    for (let index = 0; index < waterQueue.length; index++) {
+      const [x, y, z] = waterQueue[index].split(',').map(Number);
+      for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+        const key = `${x + dx},${y + dy},${z + dz}`;
+        if (!this.activeWater.has(key) || connectedWater.has(key)) continue;
+        connectedWater.add(key);
+        waterQueue.push(key);
+      }
+    }
+    for (const [key] of [...this.activeWater]) {
+      const [x, y, z] = key.split(',').map(Number);
+      if (!this.isChunkLoaded(x, z)) continue;
+      if (this.getBlock(x, y, z) !== BLOCK.WATER) {
+        this.activeWater.delete(key);
+        continue;
+      }
+      if (connectedWater.has(key)) continue;
+      this.setBlock(x, y, z, BLOCK.AIR);
+      changed = true;
+    }
     for (const [key, level] of [...this.activeWater]) {
       const [x, y, z] = key.split(',').map(Number);
       if (this.getBlock(x, y, z) !== BLOCK.WATER) {
@@ -1605,6 +1646,39 @@ export class VoxelWorld {
       this.rebuildChunk(cx, cz);
     }
     return matured;
+  }
+
+  getCaneScale(x, y, z) {
+    let baseY = y;
+    while (baseY > 0 && this.getBlock(x, baseY - 1, z) === BLOCK.SUGARCANE) baseY--;
+    const growth = this.caneGrowth.get(`${x},${baseY},${z}`) ?? CANE_GROWTH_SECONDS;
+    return 0.5 + clamp(growth / CANE_GROWTH_SECONDS, 0, 1) * 0.5;
+  }
+
+  updateCane(delta) {
+    if (!Number.isFinite(delta) || delta <= 0) return 0;
+    let grown = 0;
+    for (const [key, growth] of [...this.caneGrowth]) {
+      const [x, y, z] = key.split(',').map(Number);
+      if (this.getBlock(x, y, z) !== BLOCK.SUGARCANE || this.getBlock(x, y - 1, z) === BLOCK.SUGARCANE) {
+        this.caneGrowth.delete(key);
+        continue;
+      }
+      if (!this.isChunkLoaded(x, z)) continue;
+      let height = 1;
+      while (height < CANE_MAX_HEIGHT && this.getBlock(x, y + height, z) === BLOCK.SUGARCANE) height++;
+      if (height >= CANE_MAX_HEIGHT) {
+        this.caneGrowth.set(key, CANE_GROWTH_SECONDS);
+        continue;
+      }
+      const next = Math.min(CANE_GROWTH_SECONDS, growth + delta);
+      this.caneGrowth.set(key, next);
+      if (next < CANE_GROWTH_SECONDS || this.getBlock(x, y + height, z) !== BLOCK.AIR) continue;
+      if (!this.setBlock(x, y + height, z, BLOCK.SUGARCANE)) continue;
+      this.caneGrowth.set(key, 0);
+      grown++;
+    }
+    return grown;
   }
 
   canGrowSapling(x, y, z) {
@@ -2055,7 +2129,7 @@ export class VoxelWorld {
             continue;
           }
           if (id === BLOCK.SUGARCANE) {
-            placements[6].push({ x, y: cropY, z, rotation: 0, scale: 1 });
+            placements[6].push({ x, y: cropY, z, rotation: 0, scale: this.getCaneScale(x, cropY, z) });
             continue;
           }
           if (id === BLOCK.BROWN_MUSHROOM || id === BLOCK.RED_MUSHROOM) {
@@ -2548,6 +2622,7 @@ export class VoxelWorld {
       blockStates: [...this.blockStates].map(([key, state]) => [...key.split(',').map(Number), state.facing, state.open]),
       waterFlows: [...this.activeWater].map(([key, level]) => [...key.split(',').map(Number), level]),
       cropGrowth: [...this.cropGrowth].map(([key, growth]) => [...key.split(',').map(Number), growth]),
+      caneGrowth: [...this.caneGrowth].map(([key, growth]) => [...key.split(',').map(Number), growth]),
       saplingGrowth: [...this.saplingGrowth].map(([key, growth]) => [...key.split(',').map(Number), growth]),
       villagers: [...this.villagerStates].map(([key, state]) => [key, state]),
       quest: this.quest,
@@ -2564,6 +2639,7 @@ export class VoxelWorld {
     this.activeWater.clear();
     this.waterTimer = 0;
     this.cropGrowth.clear();
+    this.caneGrowth.clear();
     this.saplingGrowth.clear();
     this.villageCache.clear();
     this.clearVillagers();
@@ -2649,6 +2725,16 @@ export class VoxelWorld {
         const key = `${x},${y},${z}`;
         if (this.edits.has(key) && this.edits.get(key) !== BLOCK.WHEAT) continue;
         this.cropGrowth.set(key, clamp(growth, 0, CROP_GROWTH_SECONDS));
+      }
+    }
+    if (Array.isArray(data.caneGrowth) && data.caneGrowth.length <= 100000) {
+      for (const entry of data.caneGrowth) {
+        if (!Array.isArray(entry) || entry.length !== 4) continue;
+        const [x, y, z, growth] = entry;
+        if (![x, y, z].every(Number.isInteger) || !this.inBounds(x, y, z) || !Number.isFinite(growth) || growth < 0) continue;
+        const key = `${x},${y},${z}`;
+        if (this.edits.has(key) && this.edits.get(key) !== BLOCK.SUGARCANE) continue;
+        this.caneGrowth.set(key, clamp(growth, 0, CANE_GROWTH_SECONDS));
       }
     }
     if (Array.isArray(data.saplingGrowth) && data.saplingGrowth.length <= 100000) {

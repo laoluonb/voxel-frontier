@@ -3,7 +3,7 @@ import { ITEMS, Inventory, matchRecipe, createFurnaceState, tickFurnace, RECIPES
 import { createSurvivalState, damageSurvival, healSurvival, eatFood, fallDamage, tickSurvival } from '../src/survival.js';
 import { MonsterManager, MONSTER, SKELETON, findPath, hasTorchNearby, isDarkSpawnLocation } from '../src/monsters.js';
 import { ArrowManager } from '../src/projectiles.js';
-import { SheepManager } from '../src/animals.js';
+import { SheepManager, ChickenManager } from '../src/animals.js';
 import * as THREE from 'three';
 import { BLOCK } from '../src/world.js';
 
@@ -45,7 +45,8 @@ assert.equal(matchRecipe(grid(3, [[0, 'stick'], [1, 'planks'], [2, 'stick'], [3,
 assert.equal(matchRecipe(grid(3, [[0, 'planks'], [3, 'planks'], [4, 'planks'], [6, 'planks'], [7, 'planks'], [8, 'planks']]), 3)?.id, 'stairs');
 assert.equal(matchRecipe(grid(3, [[0, 'planks'], [1, 'planks'], [2, 'planks']]), 3)?.id, 'slab');
 assert.equal(matchRecipe(grid(3, [[1, 'stick'], [2, 'string'], [3, 'stick'], [5, 'string'], [7, 'stick'], [8, 'string']]), 3)?.id, 'bow');
-assert.equal(matchRecipe(grid(3, [[0, 'stick'], [1, 'string'], [2, 'flint'], [3, 'feather']]), 3)?.id, 'arrow');
+assert.equal(matchRecipe(grid(3, [[0, 'stick'], [1, 'flint'], [2, 'feather']]), 3)?.id, 'arrow');
+assert.equal(matchRecipe(grid(3, [[0, 'stick'], [1, 'string'], [2, 'flint'], [3, 'feather']]), 3), null, 'arrows no longer require string');
 assert.equal(matchRecipe(grid(3, [[0, 'planks'], [1, 'iron_ingot'], [2, 'planks'], [3, 'iron_ingot'], [4, 'iron_ingot'], [5, 'iron_ingot'], [7, 'iron_ingot']]), 3)?.id, 'shield');
 assert.equal(matchRecipe(grid(2, [[0, 'iron_ingot'], [3, 'iron_ingot']]), 2)?.id, 'shears');
 assert.equal(matchRecipe(grid(3, [[0, 'planks'], [2, 'planks'], [4, 'planks']]), 3)?.id, 'bowl');
@@ -61,6 +62,8 @@ assert.equal(ITEMS.iron_sword.damage, 8);
 assert.equal(ITEMS.iron_sword.durability, 251);
 assert.equal(ITEMS.cooked_mutton.hunger, 8);
 assert.equal(SMELTING.raw_mutton.result, 'cooked_mutton');
+assert.equal(ITEMS.cooked_chicken.hunger, 6);
+assert.equal(SMELTING.raw_chicken.result, 'cooked_chicken');
 
 const plankRecipe = RECIPES.find((recipe) => recipe.id === 'planks');
 assert.equal(canFitRecipe(grid(1, [[0, 'log']]), plankRecipe), true, 'array inventories still satisfy recipe checks');
@@ -406,9 +409,34 @@ shearedSave.restore(sheepManager.serialize());
 assert.equal(shearedSave.entities.find((entity) => Math.abs(entity.position.x - sheepA.position.x) < 0.01)?.sheared, true, 'sheared state survives restoration');
 assert.equal(sheepManager.hit(savedLamb, 6, new THREE.Vector3()).died, true, 'sheep can be defeated for food and wool');
 assert.deepEqual(sheepDeaths, [savedLamb.id]);
+const sheepCountBeforeLeaving = sheepManager.entities.length;
+sheepManager.update(1, sheepWorld, new THREE.Vector3(100, 1, 100), { daylight: true });
+assert.equal(sheepManager.entities.length, sheepCountBeforeLeaving, 'sheep remain present when the player leaves their loaded area');
 sheepManager.clear();
 restoredSheep.clear();
 shearedSave.clear();
+
+const chickenDeaths = [];
+const chickenManager = new ChickenManager(new THREE.Scene(), { onDeath: (entity) => chickenDeaths.push(entity.id) });
+chickenManager.spawnTimer = 999;
+const chickenA = chickenManager.spawnAt(new THREE.Vector3(0.5, 1, 0.5));
+const chickenB = chickenManager.spawnAt(new THREE.Vector3(2.5, 1, 0.5));
+assert.equal(chickenManager.feed(chickenA), true);
+assert.equal(chickenManager.feed(chickenB), true);
+chickenManager.update(21, sheepWorld, new THREE.Vector3(20, 1, 20), { daylight: true });
+const chick = chickenManager.entities.find((entity) => entity.baby);
+assert.ok(chick, 'two seed-fed adult chickens produce a chick');
+chickenManager.update(121, sheepWorld, new THREE.Vector3(20, 1, 20), { daylight: true });
+assert.equal(chick.baby, false, 'chicks grow into adults after two minutes');
+const restoredChickens = new ChickenManager(new THREE.Scene());
+restoredChickens.restore(chickenManager.serialize());
+assert.equal(restoredChickens.entities.length, chickenManager.entities.length, 'chicken positions and growth survive save restoration');
+chickenManager.update(1, sheepWorld, new THREE.Vector3(100, 1, 100), { daylight: true });
+assert.equal(chickenManager.entities.length, 3, 'chickens remain present when the player leaves their loaded area');
+assert.equal(chickenManager.hit(chickenA, 4, new THREE.Vector3()).died, true, 'chickens can be defeated for food and feathers');
+assert.deepEqual(chickenDeaths, [chickenA.id]);
+chickenManager.clear();
+restoredChickens.clear();
 
 const rangedShots = [];
 const skeletonManager = new MonsterManager(new THREE.Scene());
@@ -442,4 +470,4 @@ targetManager.clear();
 arrows.clear();
 blockedArrows.clear();
 
-console.log('Logic tests passed: inventory, combat recipes, sheep breeding, arrows and skeletons, cave spawn rules, pathing, survival needs and item conservation.');
+console.log('Logic tests passed: inventory, combat recipes, sheep and chicken breeding, persistent animals, arrows and skeletons, cave spawn rules, pathing, survival needs and item conservation.');

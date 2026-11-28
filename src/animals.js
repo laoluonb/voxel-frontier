@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BLOCK } from './world.js';
 
 export const SHEEP = Object.freeze({ maxHealth: 6, maxCount: 6, breedLove: 30, breedCooldown: 60, growSeconds: 180, woolRegrowSeconds: 180 });
+export const CHICKEN = Object.freeze({ maxHealth: 4, maxCount: 8, breedLove: 20, breedCooldown: 45, growSeconds: 120 });
 
 const geometries = {
   body: new THREE.BoxGeometry(0.72, 0.62, 1.05),
@@ -9,6 +10,12 @@ const geometries = {
   woolTop: new THREE.BoxGeometry(0.46, 0.16, 0.3),
   leg: new THREE.BoxGeometry(0.16, 0.5, 0.16),
   eye: new THREE.BoxGeometry(0.06, 0.06, 0.02),
+  chickenBody: new THREE.BoxGeometry(0.52, 0.48, 0.68),
+  chickenHead: new THREE.BoxGeometry(0.3, 0.32, 0.3),
+  chickenBeak: new THREE.BoxGeometry(0.16, 0.1, 0.18),
+  chickenLeg: new THREE.BoxGeometry(0.07, 0.28, 0.07),
+  chickenWing: new THREE.BoxGeometry(0.08, 0.28, 0.42),
+  chickenComb: new THREE.BoxGeometry(0.08, 0.14, 0.2),
 };
 
 function createSheepMesh(baby) {
@@ -32,6 +39,34 @@ function createSheepMesh(baby) {
   for (const x of [-0.12, 0.12]) add(geometries.eye, dark, x, 0.96, -0.9);
   group.scale.setScalar(baby ? 0.55 : 1);
   return { group, materials, woolMeshes: [body, woolTop] };
+}
+
+function createChickenMesh(baby) {
+  const group = new THREE.Group();
+  const feathers = new THREE.MeshLambertMaterial({ color: '#f1efe4' });
+  const beak = new THREE.MeshLambertMaterial({ color: '#d99a35' });
+  const legs = new THREE.MeshLambertMaterial({ color: '#c58b2d' });
+  const comb = new THREE.MeshLambertMaterial({ color: '#b83f36' });
+  const dark = new THREE.MeshBasicMaterial({ color: '#27231f' });
+  const materials = [feathers, beak, legs, comb];
+  const add = (geometry, material, x, y, z) => {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    return mesh;
+  };
+  add(geometries.chickenBody, feathers, 0, 0.55, 0);
+  add(geometries.chickenHead, feathers, 0, 0.82, -0.36);
+  add(geometries.chickenBeak, beak, 0, 0.78, -0.57);
+  add(geometries.chickenComb, comb, 0, 1.01, -0.34);
+  add(geometries.chickenWing, feathers, -0.29, 0.57, 0.02);
+  add(geometries.chickenWing, feathers, 0.29, 0.57, 0.02);
+  for (const x of [-0.14, 0.14]) add(geometries.chickenLeg, legs, x, 0.17, 0.02);
+  for (const x of [-0.09, 0.09]) add(geometries.eye, dark, x, 0.87, -0.52);
+  group.scale.setScalar(baby ? 0.55 : 1);
+  return { group, materials };
 }
 
 export class SheepManager {
@@ -167,6 +202,7 @@ export class SheepManager {
       this.spawnTimer = 9;
     }
     for (const entity of [...this.entities]) {
+      if (world.isChunkLoaded && !world.isChunkLoaded(entity.position.x, entity.position.z)) continue;
       entity.hitTimer = Math.max(0, entity.hitTimer - delta);
       entity.materials.forEach((material) => {
         if ('emissive' in material) material.emissive.set(entity.hitTimer > 0 ? '#5a1e14' : '#000000');
@@ -225,7 +261,182 @@ export class SheepManager {
         entity.grounded = entity.velocityY < 0;
         entity.velocityY = 0;
       }
-      if (entity.position.distanceTo(player) > 64) this.removeEntity(entity);
+      entity.group.position.copy(entity.position);
+      entity.group.rotation.y = entity.direction + Math.PI;
+    }
+  }
+}
+
+export class ChickenManager {
+  constructor(scene, hooks = {}) {
+    this.scene = scene;
+    this.hooks = hooks;
+    this.entities = [];
+    this.spawnTimer = 7;
+    this.nextId = 1;
+  }
+
+  clear() {
+    for (const entity of this.entities) entity.group.removeFromParent();
+    this.entities.length = 0;
+    this.spawnTimer = 7;
+  }
+
+  spawnAt(position, baby = false) {
+    if (this.entities.length >= CHICKEN.maxCount) return null;
+    const { group, materials } = createChickenMesh(baby);
+    group.position.copy(position);
+    this.scene.add(group);
+    const entity = {
+      id: this.nextId++, type: 'animal', species: 'chicken', position: position.clone(),
+      health: CHICKEN.maxHealth, maxHealth: CHICKEN.maxHealth, velocityY: 0, grounded: false,
+      baby, growth: baby ? 0 : CHICKEN.growSeconds, love: 0, fleeTimer: 0, wanderTimer: 0,
+      direction: Math.random() * Math.PI * 2, group, materials, hitTimer: 0,
+    };
+    this.entities.push(entity);
+    return entity;
+  }
+
+  removeEntity(entity) {
+    entity.group.removeFromParent();
+    entity.materials.forEach((material) => material.dispose());
+    const index = this.entities.indexOf(entity);
+    if (index >= 0) this.entities.splice(index, 1);
+  }
+
+  serialize() {
+    return this.entities.map((entity) => ({
+      id: entity.id, x: entity.position.x, y: entity.position.y, z: entity.position.z,
+      baby: entity.baby, growth: entity.growth, love: entity.love, health: entity.health,
+    }));
+  }
+
+  restore(data) {
+    this.clear();
+    if (!Array.isArray(data)) return;
+    for (const entry of data.slice(0, CHICKEN.maxCount)) {
+      if (!entry || ![entry.x, entry.y, entry.z].every(Number.isFinite)) continue;
+      const entity = this.spawnAt(new THREE.Vector3(entry.x, entry.y, entry.z), entry.baby === true);
+      if (!entity) break;
+      this.nextId = Math.max(this.nextId, entity.id + 1);
+      entity.growth = Number.isFinite(entry.growth) ? Math.max(0, Math.min(CHICKEN.growSeconds, entry.growth)) : entity.growth;
+      entity.love = Number.isFinite(entry.love) ? Math.max(-CHICKEN.breedCooldown, Math.min(CHICKEN.breedLove, entry.love)) : 0;
+      entity.health = Number.isFinite(entry.health) ? Math.max(1, Math.min(CHICKEN.maxHealth, entry.health)) : CHICKEN.maxHealth;
+      entity.group.scale.setScalar(entity.baby ? 0.55 : 1);
+    }
+  }
+
+  raycast(origin, direction, maxDistance = 4.2) {
+    const ray = new THREE.Ray(origin, direction);
+    let nearest = null;
+    for (const entity of this.entities) {
+      const scale = entity.baby ? 0.55 : 1;
+      const box = new THREE.Box3(
+        new THREE.Vector3(entity.position.x - 0.32 * scale, entity.position.y, entity.position.z - 0.42 * scale),
+        new THREE.Vector3(entity.position.x + 0.32 * scale, entity.position.y + 1.05 * scale, entity.position.z + 0.42 * scale),
+      );
+      const point = ray.intersectBox(box, new THREE.Vector3());
+      if (!point) continue;
+      const distance = origin.distanceTo(point);
+      if (distance <= maxDistance && (!nearest || distance < nearest.distance)) nearest = { type: 'animal', entity, distance };
+    }
+    return nearest;
+  }
+
+  feed(entity) {
+    if (!this.entities.includes(entity) || entity.baby || entity.love !== 0) return false;
+    entity.love = CHICKEN.breedLove;
+    return true;
+  }
+
+  hit(entity, damage, source) {
+    if (!this.entities.includes(entity) || entity.health <= 0) return { applied: 0, died: false };
+    const applied = Math.min(entity.health, Math.max(0, Math.floor(damage)));
+    entity.health -= applied;
+    entity.hitTimer = 0.22;
+    entity.fleeTimer = 4;
+    const push = entity.position.clone().sub(source);
+    push.y = 0;
+    if (push.lengthSq() > 0) entity.direction = Math.atan2(push.x, push.z);
+    if (entity.health === 0) {
+      this.hooks.onDeath?.(entity);
+      this.removeEntity(entity);
+    }
+    return { applied, died: entity.health === 0 };
+  }
+
+  trySpawn(world, player, daylight, random = Math.random) {
+    if (!daylight || this.entities.length >= CHICKEN.maxCount) return null;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const angle = random() * Math.PI * 2;
+      const distance = 10 + random() * 16;
+      const x = Math.floor(player.x + Math.cos(angle) * distance) + 0.5;
+      const z = Math.floor(player.z + Math.sin(angle) * distance) + 0.5;
+      const y = world.getSurfaceY(Math.floor(x), Math.floor(z)) + 1;
+      if (world.getBlock(Math.floor(x), y - 1, Math.floor(z)) !== BLOCK.GRASS || !world.canEntityFit(x, y, z, 0.3, 1)) continue;
+      return this.spawnAt(new THREE.Vector3(x, y, z));
+    }
+    return null;
+  }
+
+  update(delta, world, player, { daylight = true, active = true } = {}) {
+    if (!active || delta <= 0) return;
+    this.spawnTimer -= delta;
+    if (daylight && this.spawnTimer <= 0) {
+      this.trySpawn(world, player, daylight);
+      this.spawnTimer = 11;
+    }
+    for (const entity of [...this.entities]) {
+      if (world.isChunkLoaded && !world.isChunkLoaded(entity.position.x, entity.position.z)) continue;
+      entity.hitTimer = Math.max(0, entity.hitTimer - delta);
+      entity.materials.forEach((material) => {
+        if ('emissive' in material) material.emissive.set(entity.hitTimer > 0 ? '#5a1e14' : '#000000');
+      });
+      if (!entity.baby) entity.growth = Math.min(CHICKEN.growSeconds, entity.growth + delta);
+      else {
+        entity.growth += delta;
+        if (entity.growth >= CHICKEN.growSeconds) {
+          entity.baby = false;
+          entity.group.scale.setScalar(1);
+        }
+      }
+      entity.fleeTimer = Math.max(0, entity.fleeTimer - delta);
+      entity.wanderTimer -= delta;
+      if (entity.wanderTimer <= 0) {
+        entity.direction += (Math.random() - 0.5) * 2.4;
+        entity.wanderTimer = 1.5 + Math.random() * 3;
+      }
+      if (entity.love > 0) {
+        entity.love = Math.max(0, entity.love - delta);
+        if (entity.love === 0) {
+          const mate = this.entities.find((other) => other !== entity && !other.baby && other.love > 0 && other.position.distanceTo(entity.position) < 5);
+          if (mate && this.entities.length < CHICKEN.maxCount) {
+            const babyPosition = entity.position.clone();
+            babyPosition.x += 0.6;
+            this.spawnAt(babyPosition, true);
+            entity.love = -CHICKEN.breedCooldown;
+            mate.love = -CHICKEN.breedCooldown;
+          }
+        }
+      } else if (entity.love < 0) entity.love = Math.min(0, entity.love + delta);
+      if (entity.fleeTimer <= 0 && entity.love <= 0 && Math.random() < delta * 0.2) entity.direction += Math.PI * 0.5;
+      const speed = entity.fleeTimer > 0 ? 2.4 : entity.love > 0 ? 1.2 : 0.75;
+      const step = speed * delta;
+      const next = entity.position.clone();
+      next.x += Math.sin(entity.direction) * step;
+      next.z += Math.cos(entity.direction) * step;
+      const supported = world.blocksMovement(Math.floor(next.x), Math.floor(next.y - 0.1), Math.floor(next.z));
+      if (supported && world.canEntityFit(next.x, next.y, next.z, 0.28, 1)) entity.position.copy(next);
+      else entity.direction += Math.PI * 0.75;
+      entity.velocityY = Math.max(-16, entity.velocityY - 18 * delta);
+      const nextY = entity.position.y + entity.velocityY * delta;
+      if (world.canEntityFit(entity.position.x, nextY, entity.position.z, 0.28, 1)) {
+        entity.position.y = nextY;
+        entity.grounded = false;
+      } else {
+        entity.grounded = entity.velocityY < 0;
+        entity.velocityY = 0;
+      }
       entity.group.position.copy(entity.position);
       entity.group.rotation.y = entity.direction + Math.PI;
     }

@@ -9,7 +9,7 @@ globalThis.document = {
   createElement: () => ({ width: 0, height: 0, getContext: () => context }),
 };
 
-const { VoxelWorld, BLOCK, BLOCKS, CHUNK_SIZE, VIEW_DISTANCE, WORLD_HEIGHT, LEGACY_WORLD_HEIGHT, TERRAIN_OFFSET, CROP_GROWTH_SECONDS } = await import('../src/world.js');
+const { VoxelWorld, BLOCK, BLOCKS, CHUNK_SIZE, VIEW_DISTANCE, WORLD_HEIGHT, LEGACY_WORLD_HEIGHT, TERRAIN_OFFSET, CROP_GROWTH_SECONDS, CANE_GROWTH_SECONDS } = await import('../src/world.js');
 const { getVillageMineEntrance } = await import('../src/quest.js');
 const scene = new THREE.Scene();
 const seed = 12345;
@@ -558,6 +558,21 @@ shapeWorld.setBlock(16, 80, 0, BLOCK.SUGARCANE);
 shapeWorld.setBlock(16, 81, 0, BLOCK.SUGARCANE);
 assert.equal(shapeWorld.blocksMovement(16, 80, 0), false, 'sugarcane does not block movement');
 assert.equal(shapeWorld.raycast(new THREE.Vector3(15.5, 80.5, 0.5), new THREE.Vector3(1, 0, 0), 3)?.id, BLOCK.SUGARCANE);
+for (let y = 80; y <= 83; y++) shapeWorld.setBlock(18, y, 0, BLOCK.AIR);
+shapeWorld.caneGrowth.clear();
+shapeWorld.setBlock(18, 79, 0, BLOCK.GRASS);
+shapeWorld.setBlock(18, 80, 0, BLOCK.SUGARCANE, { caneGrowth: 0 });
+assert.equal(shapeWorld.updateCane(CANE_GROWTH_SECONDS - 1), 0, 'sugarcane needs its full growth duration');
+assert.equal(shapeWorld.updateCane(1), 1, 'mature sugarcane grows one block taller');
+assert.equal(shapeWorld.getBlock(18, 81, 0), BLOCK.SUGARCANE);
+shapeWorld.setBlock(18, 81, 0, BLOCK.AIR);
+shapeWorld.setBlock(18, 80, 0, BLOCK.SUGARCANE, { caneGrowth: 0 });
+const caneSave = shapeWorld.encodeData();
+const restoredCane = new VoxelWorld(new THREE.Scene(), seed);
+restoredCane.loadData(caneSave);
+restoredCane.updateChunks(new THREE.Vector3(18.5, 80, 0.5), true);
+assert.equal(restoredCane.updateCane(CANE_GROWTH_SECONDS), 1, 'harvested sugarcane regrows after save restoration');
+assert.equal(restoredCane.getBlock(18, 81, 0), BLOCK.SUGARCANE);
 const shapeSave = shapeWorld.encodeData();
 const restoredShapes = new VoxelWorld(new THREE.Scene(), seed);
 restoredShapes.loadData(shapeSave);
@@ -567,6 +582,10 @@ assert.equal(restoredShapes.getBlockState(2, 80, 0).facing, 0, 'stair orientatio
 assert.equal(restoredShapes.getBlockState(10, 80, 0).open, true, 'trapdoor state survives restoration');
 assert.equal(restoredShapes.getBlockState(12, 80, 0).facing, 1, 'stone stair orientation survives restoration');
 assert.ok(restoredShapes.activeWater.size > 0, 'flowing-water state survives restoration');
+restoredShapes.setBlock(8, 80, 8, BLOCK.AIR);
+restoredShapes.updateFluids(0.25);
+assert.equal(restoredShapes.activeWater.size, 0, 'flowing water recedes after its source is removed');
+assert.equal(restoredShapes.getBlock(9, 80, 8), BLOCK.AIR, 'source removal also clears previously spread water');
 
 const saplingWorld = new VoxelWorld(new THREE.Scene(), seed);
 saplingWorld.updateChunks(new THREE.Vector3(2.5, 80, 2.5), true);
@@ -607,4 +626,4 @@ restoredSapling.setBlock(8, 80, 8, BLOCK.AIR);
 assert.equal(restoredSapling.saplingGrowth.has('8,80,8'), false, 'removing a sapling clears its growth metadata');
 assert.equal(restoredDoors.canEntityFit(4.5, 80, 0.5, 0.29, 1.72), true);
 
-console.log('World tests passed: infinite terrain, caves, villages, streaming, v3 saves, crops, stateful two-voxel doors, ladders, saplings, slabs/stairs/fences/gates with shape collision and raycasts, finite water flow and persistence.');
+console.log('World tests passed: infinite terrain, caves, villages, streaming, v3 saves, crops, sugarcane regrowth, stateful two-voxel doors, ladders, saplings, slabs/stairs/fences/gates with shape collision and raycasts, finite water flow, recession and persistence.');

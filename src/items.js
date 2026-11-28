@@ -24,6 +24,8 @@ Object.assign(ITEMS, {
   rotten_flesh: { id: 'rotten_flesh', name: '腐肉', type: 'food', hunger: 4, saturation: 0.5, color: '#8c5946', maxStack: 64 },
   raw_mutton: { id: 'raw_mutton', name: '生羊肉', type: 'food', hunger: 3, saturation: 2, color: '#c46d62', maxStack: 64 },
   cooked_mutton: { id: 'cooked_mutton', name: '熟羊肉', type: 'food', hunger: 8, saturation: 12, color: '#8b563b', maxStack: 64 },
+  raw_chicken: { id: 'raw_chicken', name: '生鸡肉', type: 'food', hunger: 2, saturation: 1, color: '#d8a58e', maxStack: 64 },
+  cooked_chicken: { id: 'cooked_chicken', name: '熟鸡肉', type: 'food', hunger: 6, saturation: 7, color: '#a96f3f', maxStack: 64 },
   wool: { id: 'wool', name: '羊毛', type: 'material', color: '#e6e2d5', maxStack: 64 },
   string: { id: 'string', name: '线', type: 'material', color: '#d8d6ca', maxStack: 64 },
   feather: { id: 'feather', name: '羽毛', type: 'material', color: '#e8e8df', maxStack: 64 },
@@ -83,7 +85,7 @@ export const RECIPES = [
   { id: 'stone_sword', name: '石剑', size: 3, pattern: ['C', 'C', 'S'], key: { C: 'cobblestone', S: 'stick' }, result: { id: 'stone_sword', count: 1 } },
   { id: 'iron_sword', name: '铁剑', size: 3, pattern: ['I', 'I', 'S'], key: { I: 'iron_ingot', S: 'stick' }, result: { id: 'iron_sword', count: 1 } },
   { id: 'bow', name: '弓', size: 3, pattern: [' ST', 'S T', ' ST'], key: { S: 'stick', T: 'string' }, result: { id: 'bow', count: 1 } },
-  { id: 'arrow', name: '箭', size: 3, shapeless: true, ingredients: [{ id: 'stick', count: 1 }, { id: 'string', count: 1 }, { id: 'flint', count: 1 }, { id: 'feather', count: 1 }], result: { id: 'arrow', count: 4 } },
+  { id: 'arrow', name: '箭', size: 3, shapeless: true, ingredients: [{ id: 'stick', count: 1 }, { id: 'flint', count: 1 }, { id: 'feather', count: 1 }], result: { id: 'arrow', count: 4 } },
   { id: 'shield', name: '盾牌', size: 3, pattern: ['PIP', 'III', ' I '], key: { P: 'planks', I: 'iron_ingot' }, result: { id: 'shield', count: 1 } },
   { id: 'shears', name: '剪刀', size: 2, pattern: ['I ', ' I'], key: { I: 'iron_ingot' }, result: { id: 'shears', count: 1 } },
   { id: 'bowl', name: '碗', size: 3, pattern: ['P P', ' P '], key: { P: 'planks' }, result: { id: 'bowl', count: 1 } },
@@ -132,6 +134,7 @@ export const SMELTING = {
   cobblestone: { result: 'stone', time: 3 },
   log: { result: 'charcoal', time: 4 },
   raw_mutton: { result: 'cooked_mutton', time: 4 },
+  raw_chicken: { result: 'cooked_chicken', time: 4 },
 };
 
 export function recipeRequirements(recipe) {

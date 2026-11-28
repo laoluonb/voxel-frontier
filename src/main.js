@@ -5,7 +5,7 @@ import { ITEMS, RECIPES, SMELTING, Inventory, matchRecipe, recipeRequirements, c
 import { VILLAGER_PROFESSIONS, VILLAGER_OFFERS, TRADE_LEVEL_NAMES, TRADE_LEVEL_XP, getVillagerOffers, getTradeStatus, executeVillagerTrade, getWarehouseIronPickaxeOrder, getWarehouseIronPickaxeOrderStatus, executeWarehouseIronPickaxeOrder } from './trading.js';
 import { createSurvivalState, damageSurvival, healSurvival, eatFood, fallDamage, tickSurvival, MAX_HEALTH, MAX_HUNGER, MAX_OXYGEN } from './survival.js';
 import { MonsterManager, MONSTER } from './monsters.js';
-import { SheepManager, SHEEP } from './animals.js';
+import { SheepManager, SHEEP, ChickenManager, CHICKEN } from './animals.js';
 import { ArrowManager } from './projectiles.js';
 import { VILLAGE_QUEST, REBUILD_QUEST_ID, QUEST_DEFINITIONS, REBUILD_OPTIONS, getActiveQuest, getVillageMineEntrance, getVillageQuestVillage, getVillageQuestStatus, getVillageQuestObjective, acceptVillageQuest, completeVillageQuest, advanceVillageQuest, useExistingIronIngot, chooseVillageRebuild, addQuestLog } from './quest.js';
 import { loadWorldLibrary, getWorldSave, saveWorld, createWorldSlot, deleteWorldSlot, setLastPlayedWorld, WorldSaveConflictError, WorldSaveDeletedError } from './saves.js';
@@ -20,7 +20,7 @@ const smoothstep = (min, max, value) => {
 };
 const CREATIVE_BLOCKS = Object.values(ITEMS).filter((item) => item.type === 'block');
 const CREATIVE_TOOLS = Object.values(ITEMS).filter((item) => item.type === 'tool');
-const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'wool', 'oak_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
+const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'raw_chicken', 'cooked_chicken', 'feather', 'flint', 'string', 'wool', 'oak_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
 const CREATIVE_EQUIPMENT = ['wooden_sword', 'stone_sword', 'iron_sword', 'bow', 'shield', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'].map((id) => ITEMS[id]);
 const renderCreativeCards = (items) => items.map((item) => `<button class="recipe-card creative-card ${state.selectedCreativeItem === item.id ? 'active' : ''}" data-creative="${item.id}"><img src="${getItemIcon(item.id)}" alt=""><div><strong>${item.name}</strong><small>无限${item.type === 'tool' ? '工具' : '材料'}</small></div><span>+${Math.min(64, item.maxStack)}</span></button>`).join('');
 
@@ -290,6 +290,7 @@ camera.add(offhandView);
 scene.add(camera);
 const monsterManager = new MonsterManager(scene, { onDeath: dropMonsterLoot });
 const sheepManager = new SheepManager(scene, { onDeath: dropSheepLoot });
+const chickenManager = new ChickenManager(scene, { onDeath: dropChickenLoot });
 const arrowManager = new ArrowManager(scene, {
   onRecover: (arrow) => spawnItemDrop('arrow', 1, arrow.position.x, arrow.position.y, arrow.position.z),
   onPlayerHit: (damage, source) => hurtPlayer(damage, '骸骨弓手的箭', source),
@@ -512,6 +513,7 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
   }
   state.world.updateChunks(player.position, true);
   sheepManager.restore(save?.animals);
+  chickenManager.restore(save?.chickens);
   if (state.world.ensureVillageMineOre()) state.saveDirty = true;
   state.world.restoreVillageConstructionPreview();
   if (Array.isArray(save?.drops)) {
@@ -625,6 +627,7 @@ function finishBackToMenu() {
   state.mining = false;
   monsterManager.clear();
   sheepManager.clear();
+  chickenManager.clear();
   arrowManager.clear();
   keys.clear();
   if (document.pointerLockElement) document.exitPointerLock();
@@ -963,7 +966,11 @@ function updateTarget() {
   }
   camera.getWorldDirection(raycasterDirection);
   const monsterTarget = state.mode === 'survival' ? monsterManager.raycast(camera.position, raycasterDirection) : null;
-  const animalTarget = state.mode === 'survival' ? sheepManager.raycast(camera.position, raycasterDirection) : null;
+  const sheepTarget = state.mode === 'survival' ? sheepManager.raycast(camera.position, raycasterDirection) : null;
+  const chickenTarget = state.mode === 'survival' ? chickenManager.raycast(camera.position, raycasterDirection) : null;
+  const animalTarget = sheepTarget && chickenTarget
+    ? sheepTarget.distance <= chickenTarget.distance ? sheepTarget : chickenTarget
+    : sheepTarget || chickenTarget;
   const blockTarget = state.world.raycast(camera.position, raycasterDirection, 6);
   const villagerTarget = state.world.raycastVillager(camera.position, raycasterDirection, 6);
   state.target = monsterTarget && (!blockTarget || monsterTarget.distance < blockTarget.distance)
@@ -1259,11 +1266,16 @@ function breakBlock() {
   const cropMature = cropStage && state.world.isCropMature(target.x, cropY, target.z);
   const doorPair = target.id === BLOCK.DOOR ? state.world.getDoorPair(target.x, target.y, target.z) : [];
   const caneParts = [];
+  let caneBaseY = target.y;
   if (target.id === BLOCK.SUGARCANE) {
+    while (caneBaseY > 0 && state.world.getBlock(target.x, caneBaseY - 1, target.z) === BLOCK.SUGARCANE) caneBaseY--;
     for (let y = target.y; y < WORLD_HEIGHT && state.world.getBlock(target.x, y, target.z) === BLOCK.SUGARCANE; y++) caneParts.push({ x: target.x, y, z: target.z });
   }
   if (!state.world.setBlock(target.x, target.y, target.z, BLOCK.AIR)) return;
   for (const part of caneParts) if (part.y !== target.y) state.world.setBlock(part.x, part.y, part.z, BLOCK.AIR);
+  if (target.id === BLOCK.SUGARCANE && caneBaseY < target.y) {
+    state.world.setBlock(target.x, caneBaseY, target.z, BLOCK.SUGARCANE, { caneGrowth: 0 });
+  }
   for (const part of doorPair) {
     if (part.x !== target.x || part.y !== target.y || part.z !== target.z) state.world.setBlock(part.x, part.y, part.z, BLOCK.AIR);
   }
@@ -1408,6 +1420,7 @@ function sleepInBed(target) {
   const beforeMidnight = state.timeOfDay >= 0.5;
   const skippedSeconds = ((beforeMidnight ? 1 : 0) + 0.26 - state.timeOfDay) * DAY_LENGTH_SECONDS;
   state.world.updateCrops(skippedSeconds);
+  state.world.updateCane(skippedSeconds);
   state.world.updateSaplings(skippedSeconds);
   state.timeOfDay = 0.26;
   if (beforeMidnight) {
@@ -1508,7 +1521,8 @@ function useBucket() {
 function interactBlock() {
   if (!state.target) return false;
   if (state.target.type === 'animal') {
-    if (state.inventory.heldItem()?.tool === 'shears') shearSheep(state.target.entity);
+    if (state.target.entity.species === 'chicken') feedChicken(state.target.entity);
+    else if (state.inventory.heldItem()?.tool === 'shears') shearSheep(state.target.entity);
     else feedSheep(state.target.entity);
     return true;
   }
@@ -1738,6 +1752,12 @@ function dropSheepLoot(entity) {
   state.saveDirty = true;
 }
 
+function dropChickenLoot(entity) {
+  spawnItemDrop('raw_chicken', 1, entity.position.x, entity.position.y + 0.3, entity.position.z);
+  spawnItemDrop('feather', 1 + Math.floor(Math.random() * 2), entity.position.x, entity.position.y + 0.3, entity.position.z);
+  state.saveDirty = true;
+}
+
 function shearSheep(entity) {
   const wool = sheepManager.shear(entity);
   if (!wool) {
@@ -1772,10 +1792,24 @@ function feedSheep(entity) {
   return true;
 }
 
+function feedChicken(entity) {
+  const stack = state.inventory.slots[state.inventory.selected];
+  if (stack?.id !== 'wheat_seeds' || !chickenManager.feed(entity)) {
+    toast('手持小麦种子右键喂鸡；两只成年鸡会繁殖小鸡');
+    return false;
+  }
+  state.inventory.consumeSelected();
+  state.saveDirty = true;
+  refreshHotbar();
+  playSound('pickup');
+  toast('鸡吃下了种子；再喂一只成年鸡即可繁殖');
+  return true;
+}
+
 function startBowCharge() {
   if (state.inventory.heldItem()?.tool !== 'bow' || player.attackTimer > 0) return false;
   if (state.mode === 'survival' && state.inventory.countItem('arrow') <= 0) {
-    toast('没有箭了，先用木棍、线、燧石和羽毛制作箭');
+    toast('没有箭了，先用木棍、燧石和羽毛制作箭');
     return true;
   }
   state.bowCharging = true;
@@ -1816,15 +1850,19 @@ function attackMonster() {
   if (player.attackTimer > 0 || state.survival.dead) return false;
   camera.getWorldDirection(raycasterDirection);
   const monsterTarget = monsterManager.raycast(camera.position, raycasterDirection);
-  const animalTarget = monsterTarget ? null : sheepManager.raycast(camera.position, raycasterDirection);
+  const sheepTarget = monsterTarget ? null : sheepManager.raycast(camera.position, raycasterDirection);
+  const chickenTarget = monsterTarget ? null : chickenManager.raycast(camera.position, raycasterDirection);
+  const animalTarget = sheepTarget && chickenTarget
+    ? sheepTarget.distance <= chickenTarget.distance ? sheepTarget : chickenTarget
+    : sheepTarget || chickenTarget;
   const target = monsterTarget || animalTarget;
   if (!target) return false;
   const held = state.inventory.heldItem();
   const damage = state.mode === 'creative' ? 100 : held?.tool === 'sword' ? held.damage : 1;
   player.attackTimer = held?.tool === 'sword' ? 0.42 : 0.55;
-  const manager = target.type === 'monster' ? monsterManager : sheepManager;
+  const manager = target.type === 'monster' ? monsterManager : target.entity.species === 'chicken' ? chickenManager : sheepManager;
   const result = manager.hit(target.entity, damage, player.position);
-  spawnParticles(target.entity.position.x, target.entity.position.y + 1, target.entity.position.z, target.type === 'monster' ? '#78965c' : '#e8e4d8', 8);
+  spawnParticles(target.entity.position.x, target.entity.position.y + 1, target.entity.position.z, target.type === 'monster' ? '#78965c' : target.entity.species === 'chicken' ? '#f1efe4' : '#e8e4d8', 8);
   playSound('break');
   if (state.mode === 'survival' && held?.type === 'tool' && target.type === 'monster') {
     const stack = state.inventory.slots[state.inventory.selected];
@@ -1835,7 +1873,7 @@ function attackMonster() {
     }
     refreshHotbar();
   }
-  if (result.died) toast(target.type === 'monster' ? `${MONSTER.name}已击败 · 掉落腐肉` : '羊已倒下 · 掉落生羊肉与羊毛');
+  if (result.died) toast(target.type === 'monster' ? `${MONSTER.name}已击败 · 掉落腐肉` : target.entity.species === 'chicken' ? '鸡已倒下 · 掉落生鸡肉与羽毛' : '羊已倒下 · 掉落生羊肉与羊毛');
   updateTarget();
   return result.applied > 0;
 }
@@ -2864,6 +2902,7 @@ function serializeSave() {
     deathLocation: state.deathLocation,
     navigation: state.navigation,
     animals: sheepManager.serialize(),
+    chickens: chickenManager.serialize(),
     craftSlots: state.craftSlots,
     craftSize: state.craftSize,
     cursor: state.inventory.cursor,
@@ -3420,7 +3459,7 @@ function bindEvents() {
       state.mineTargetKey = '';
       if (state.target?.type === 'block' && BLOCKS[state.target.id].unbreakable) toast('基岩无法破坏');
     } else if (event.button === 2) {
-      if (activeShieldStack()) {
+      if (state.inventory.heldItem()?.id === 'shield') {
         state.shieldBlocking = true;
         state.mining = false;
       } else if (state.inventory.heldItem()?.type === 'food') useSelectedFood();
@@ -3537,13 +3576,17 @@ function animate() {
       daylight: !night,
       active: !state.paused && !state.modal && !state.survival.dead,
     });
+    chickenManager.update(delta, state.world, player.position, {
+      daylight: !night,
+      active: !state.paused && !state.modal && !state.survival.dead,
+    });
     monsterManager.update(delta, state.world, player.position, {
       night,
       active: !state.paused && !state.modal && !state.survival.dead,
-      onAttack: hurtPlayer,
+      onAttack: (damage, source) => hurtPlayer(damage, MONSTER.name, source),
       onRangedAttack: (entity, direction) => arrowManager.shoot(entity.position.clone().add(new THREE.Vector3(0, 1.45, 0)), direction, 'skeleton'),
     });
-    if (!state.paused && !state.modal && !state.survival.dead) arrowManager.update(delta, state.world, player.position, monsterManager, sheepManager);
+    if (!state.paused && !state.modal && !state.survival.dead) arrowManager.update(delta, state.world, player.position, monsterManager, sheepManager, chickenManager);
   }
   updateCamera(delta);
   updateEnvironment(delta);
@@ -3553,6 +3596,7 @@ function animate() {
   updateItemDrops(delta);
   if (!state.paused && !state.modal && !state.survival.dead) {
     if (state.world?.updateCrops(delta)) state.saveDirty = true;
+    if (state.world?.updateCane(delta)) state.saveDirty = true;
     if (state.world?.updateSaplings(delta)) state.saveDirty = true;
     if (state.world?.updateFluids(delta)) state.saveDirty = true;
     state.furnaces.forEach((furnace) => {
