@@ -50,6 +50,11 @@ Object.assign(ITEMS, {
   stone_sword: { id: 'stone_sword', name: '石剑', type: 'tool', tool: 'sword', damage: 6, speed: 1.5, durability: 132, color: '#85898b', maxStack: 1 },
   iron_sword: { id: 'iron_sword', name: '铁剑', type: 'tool', tool: 'sword', damage: 8, speed: 1.6, durability: 251, color: '#d1d9db', maxStack: 1 },
   ruin_blade: { id: 'ruin_blade', name: '遗迹长剑', type: 'tool', tool: 'sword', damage: 9, speed: 1.7, durability: 320, color: '#54d7cf', maxStack: 1 },
+  diamond_sword: { id: 'diamond_sword', name: '钻石剑', type: 'tool', tool: 'sword', damage: 10, speed: 1.8, durability: 1562, color: '#54d7cf', maxStack: 1 },
+  diamond_helmet: { id: 'diamond_helmet', name: '钻石头盔', type: 'armor', armorSlot: 0, armor: 3, durability: 364, color: '#54d7cf', maxStack: 1 },
+  diamond_chestplate: { id: 'diamond_chestplate', name: '钻石胸甲', type: 'armor', armorSlot: 1, armor: 8, durability: 557, color: '#54d7cf', maxStack: 1 },
+  diamond_leggings: { id: 'diamond_leggings', name: '钻石护腿', type: 'armor', armorSlot: 2, armor: 6, durability: 496, color: '#54d7cf', maxStack: 1 },
+  diamond_boots: { id: 'diamond_boots', name: '钻石靴子', type: 'armor', armorSlot: 3, armor: 3, durability: 430, color: '#54d7cf', maxStack: 1 },
   bow: { id: 'bow', name: '弓', type: 'tool', tool: 'bow', damage: 6, durability: 385, color: '#9a7046', maxStack: 1 },
   shield: { id: 'shield', name: '盾牌', type: 'tool', tool: 'shield', durability: 336, color: '#9a7046', maxStack: 1 },
   shears: { id: 'shears', name: '剪刀', type: 'tool', tool: 'shears', durability: 238, color: '#c8d0d2', maxStack: 1 },
@@ -73,6 +78,7 @@ Object.assign(ITEMS.planks, { fuel: 10 });
 
 export const RECIPES = [
   { id: 'planks', name: '橡木木板', size: 1, shapeless: true, ingredients: [{ id: 'log', count: 1 }], result: { id: 'planks', count: 4 } },
+  { id: 'birch_planks', name: '白桦木板', size: 1, shapeless: true, ingredients: [{ id: 'birch_log', count: 1 }], result: { id: 'birch_planks', count: 4 } },
   { id: 'stick', name: '木棍', size: 2, pattern: ['P', 'P'], key: { P: 'planks' }, result: { id: 'stick', count: 4 } },
   { id: 'bread', name: '面包', size: 3, pattern: ['WWW'], key: { W: 'wheat' }, result: { id: 'bread', count: 1 } },
   { id: 'crafting_table', name: '工作台', size: 2, pattern: ['PP', 'PP'], key: { P: 'planks' }, result: { id: 'crafting_table', count: 1 } },
@@ -87,6 +93,7 @@ export const RECIPES = [
   { id: 'wooden_sword', name: '木剑', size: 3, pattern: ['P', 'P', 'S'], key: { P: 'planks', S: 'stick' }, result: { id: 'wooden_sword', count: 1 } },
   { id: 'stone_sword', name: '石剑', size: 3, pattern: ['C', 'C', 'S'], key: { C: 'cobblestone', S: 'stick' }, result: { id: 'stone_sword', count: 1 } },
   { id: 'iron_sword', name: '铁剑', size: 3, pattern: ['I', 'I', 'S'], key: { I: 'iron_ingot', S: 'stick' }, result: { id: 'iron_sword', count: 1 } },
+  { id: 'diamond_sword', name: '钻石剑', size: 3, pattern: ['D', 'D', 'S'], key: { D: 'diamond', S: 'stick' }, result: { id: 'diamond_sword', count: 1 } },
   { id: 'bow', name: '弓', size: 3, pattern: [' ST', 'S T', ' ST'], key: { S: 'stick', T: 'string' }, result: { id: 'bow', count: 1 } },
   { id: 'arrow', name: '箭', size: 3, shapeless: true, ingredients: [{ id: 'stick', count: 1 }, { id: 'flint', count: 1 }, { id: 'feather', count: 1 }], result: { id: 'arrow', count: 4 } },
   { id: 'shield', name: '盾牌', size: 3, pattern: ['PIP', 'III', ' I '], key: { P: 'planks', I: 'iron_ingot' }, result: { id: 'shield', count: 1 } },
@@ -130,6 +137,10 @@ export const RECIPES = [
   { id: 'iron_chestplate', name: '铁胸甲', size: 3, pattern: ['I I', 'III', 'III'], key: { I: 'iron_ingot' }, result: { id: 'iron_chestplate', count: 1 } },
   { id: 'iron_leggings', name: '铁护腿', size: 3, pattern: ['III', 'I I', 'I I'], key: { I: 'iron_ingot' }, result: { id: 'iron_leggings', count: 1 } },
   { id: 'iron_boots', name: '铁靴子', size: 3, pattern: ['I I', 'I I'], key: { I: 'iron_ingot' }, result: { id: 'iron_boots', count: 1 } },
+  { id: 'diamond_helmet', name: '钻石头盔', size: 3, pattern: ['DDD', 'D D'], key: { D: 'diamond' }, result: { id: 'diamond_helmet', count: 1 } },
+  { id: 'diamond_chestplate', name: '钻石胸甲', size: 3, pattern: ['D D', 'DDD', 'DDD'], key: { D: 'diamond' }, result: { id: 'diamond_chestplate', count: 1 } },
+  { id: 'diamond_leggings', name: '钻石护腿', size: 3, pattern: ['DDD', 'D D', 'D D'], key: { D: 'diamond' }, result: { id: 'diamond_leggings', count: 1 } },
+  { id: 'diamond_boots', name: '钻石靴子', size: 3, pattern: ['D D', 'D D'], key: { D: 'diamond' }, result: { id: 'diamond_boots', count: 1 } },
 ];
 
 export const SMELTING = {
@@ -137,6 +148,7 @@ export const SMELTING = {
   sand: { result: 'glass', time: 2.5 },
   cobblestone: { result: 'stone', time: 3 },
   log: { result: 'charcoal', time: 4 },
+  birch_log: { result: 'charcoal', time: 4 },
   raw_mutton: { result: 'cooked_mutton', time: 4 },
   raw_chicken: { result: 'cooked_chicken', time: 4 },
 };

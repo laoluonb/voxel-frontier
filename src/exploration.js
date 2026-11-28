@@ -9,7 +9,7 @@ function hash2(x, z, seed) {
 }
 
 export function createExplorationState() {
-  return { visitedChunks: [], discoveredRuins: [] };
+  return { visitedChunks: [], discoveredRuins: [], claimedRuins: [] };
 }
 
 export function restoreExplorationState(data) {
@@ -19,7 +19,10 @@ export function restoreExplorationState(data) {
   const discoveredRuins = Array.isArray(data?.discoveredRuins)
     ? [...new Set(data.discoveredRuins.filter((id) => typeof id === 'string' && /^-?\d+,-?\d+$/.test(id)))].slice(0, 10000)
     : [];
-  return { visitedChunks, discoveredRuins };
+  const claimedRuins = Array.isArray(data?.claimedRuins)
+    ? [...new Set(data.claimedRuins.filter((id) => typeof id === 'string' && /^-?\d+,-?\d+$/.test(id)))].slice(0, 10000)
+    : [];
+  return { visitedChunks, discoveredRuins, claimedRuins };
 }
 
 export function recordExploredChunk(state, cx, cz) {
@@ -53,25 +56,25 @@ export function getRuinSitesNear(seed, cx, cz, radius = 1) {
   return sites;
 }
 
-export function discoverNearbyRuins(state, seed, x, z) {
+export function discoverNearbyRuins(state, seed, x, z, isValid = () => true) {
   const cx = Math.floor(x / 16);
   const cz = Math.floor(z / 16);
   let changed = false;
   for (const site of getRuinSitesNear(seed, cx, cz, 2)) {
-    if (Math.hypot(site.x - x, site.z - z) > 32 || state.discoveredRuins.includes(site.id)) continue;
+    if (!isValid(site) || Math.hypot(site.x - x, site.z - z) > 32 || state.discoveredRuins.includes(site.id)) continue;
     state.discoveredRuins.push(site.id);
     changed = true;
   }
   return changed;
 }
 
-export function buildMapView(state, seed, x, z, radius = MAP_RADIUS) {
+export function buildMapView(state, seed, x, z, radius = MAP_RADIUS, isValid = () => true) {
   const centerX = Math.floor(x / 16);
   const centerZ = Math.floor(z / 16);
   const visited = new Set(state.visitedChunks);
   const discovered = new Set(state.discoveredRuins);
-  const ruins = getRuinSitesNear(seed, centerX, centerZ, radius);
-  const clueRuins = getRuinSitesNear(seed, centerX, centerZ, RUIN_GRID_CHUNKS * 2);
+  const ruins = getRuinSitesNear(seed, centerX, centerZ, radius).filter(isValid);
+  const clueRuins = getRuinSitesNear(seed, centerX, centerZ, RUIN_GRID_CHUNKS * 2).filter(isValid);
   const cells = [];
   for (let dz = -radius; dz <= radius; dz++) {
     for (let dx = -radius; dx <= radius; dx++) {

@@ -21,8 +21,8 @@ const smoothstep = (min, max, value) => {
 };
 const CREATIVE_BLOCKS = Object.values(ITEMS).filter((item) => item.type === 'block');
 const CREATIVE_TOOLS = Object.values(ITEMS).filter((item) => item.type === 'tool');
-const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'raw_chicken', 'cooked_chicken', 'feather', 'flint', 'string', 'charcoal', 'map', 'wool', 'oak_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
-const CREATIVE_EQUIPMENT = ['wooden_sword', 'stone_sword', 'iron_sword', 'ruin_blade', 'bow', 'shield', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'].map((id) => ITEMS[id]);
+const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'raw_chicken', 'cooked_chicken', 'feather', 'flint', 'string', 'charcoal', 'map', 'wool', 'oak_sapling', 'birch_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
+const CREATIVE_EQUIPMENT = ['wooden_sword', 'stone_sword', 'iron_sword', 'diamond_sword', 'ruin_blade', 'bow', 'shield', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots', 'diamond_helmet', 'diamond_chestplate', 'diamond_leggings', 'diamond_boots'].map((id) => ITEMS[id]);
 const renderCreativeCards = (items) => items.map((item) => `<button class="recipe-card creative-card ${state.selectedCreativeItem === item.id ? 'active' : ''}" data-creative="${item.id}"><img src="${getItemIcon(item.id)}" alt=""><div><strong>${item.name}</strong><small>无限${item.type === 'tool' ? '工具' : '材料'}</small></div><span>+${Math.min(64, item.maxStack)}</span></button>`).join('');
 
 const ui = {
@@ -523,7 +523,7 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
   const startChunkX = Math.floor(player.position.x / CHUNK_SIZE);
   const startChunkZ = Math.floor(player.position.z / CHUNK_SIZE);
   if (recordExploredChunk(state.exploration, startChunkX, startChunkZ)) state.saveDirty = true;
-  if (discoverNearbyRuins(state.exploration, state.seedNumber, player.position.x, player.position.z)) state.saveDirty = true;
+  if (discoverNearbyRuins(state.exploration, state.seedNumber, player.position.x, player.position.z, (site) => state.world.isRuinSiteValid(site))) state.saveDirty = true;
   state.exploredChunk = `${startChunkX},${startChunkZ}`;
   sheepManager.restore(save?.animals);
   chickenManager.restore(save?.chickens);
@@ -1574,7 +1574,34 @@ function interactBlock() {
       playSound('pickup');
       refreshHotbar();
     } else {
-      toast('手持石镐、石斧、石锹或石锄，并携带 1 块铁锭才能改造');
+      if (output) {
+        toast(`改造${ITEMS[stack.id].name}需要 1 块铁锭`);
+        return true;
+      }
+      const damaged = [stack, ...state.inventory.armor].find((item) =>
+        item && ITEMS[item.id]?.durability && (item.durability ?? ITEMS[item.id].durability) < ITEMS[item.id].durability,
+      );
+      if (!damaged) {
+        toast('手持损坏的工具或装备一件损坏护甲，并携带对应材料才能修理');
+        return true;
+      }
+      const material = damaged.id.startsWith('diamond_') || damaged.id === 'ruin_blade' ? 'diamond'
+        : damaged.id.startsWith('iron_') || damaged.id === 'shield' || damaged.id === 'shears' ? 'iron_ingot'
+          : damaged.id.startsWith('stone_') ? 'cobblestone'
+            : damaged.id.startsWith('wooden_') ? 'planks'
+              : damaged.id === 'bow' ? 'string' : null;
+      if (!material || state.inventory.countItem(material) < 1) {
+        toast(`修理${ITEMS[damaged.id].name}需要 1 个${ITEMS[material]?.name || '对应材料'}`);
+        return true;
+      }
+      state.inventory.removeItem(material, 1);
+      const maxDurability = ITEMS[damaged.id].durability;
+      const restored = Math.max(1, Math.floor(maxDurability * 0.25));
+      damaged.durability = Math.min(maxDurability, damaged.durability + restored);
+      state.saveDirty = true;
+      toast(`${ITEMS[damaged.id].name}已修理 · 恢复 ${restored} 耐久`);
+      playSound('pickup');
+      refreshHotbar();
     }
   }
   return true;
@@ -1700,7 +1727,7 @@ function openMap() {
   }
   state.modal = 'map';
   state.mining = false;
-  const view = buildMapView(state.exploration, state.seedNumber, player.position.x, player.position.z);
+  const view = buildMapView(state.exploration, state.seedNumber, player.position.x, player.position.z, undefined, (site) => state.world.isRuinSiteValid(site));
   ui.mapGrid.innerHTML = view.cells.map((cell) => {
     const classes = ['map-cell', cell.explored ? 'explored' : 'unexplored', cell.current ? 'current' : '', cell.ruin ? 'has-ruin' : ''].filter(Boolean).join(' ');
     const marker = cell.current ? '你' : cell.ruin ? cell.ruin.discovered ? '遗' : '?' : cell.explored ? '·' : '';
@@ -2061,12 +2088,15 @@ function openChest(x, y, z, forceStorage = false) {
     openWarehouseOrderBoard();
     return;
   }
-  if (!state.chests.has(key)) {
-    const slots = Array(27).fill(null);
-    if (state.world.isRuinChest(x, y, z)) {
+  const ruinId = state.world.getRuinChestId(x, y, z);
+  const firstRuinClaim = ruinId && !state.exploration.claimedRuins.includes(ruinId);
+  if (!state.chests.has(key) || firstRuinClaim) {
+    const slots = firstRuinClaim ? Array(27).fill(null) : state.chests.get(key) || Array(27).fill(null);
+    if (firstRuinClaim) {
       slots[0] = { id: 'ruin_blade', count: 1, durability: ITEMS.ruin_blade.durability };
       slots[1] = { id: 'emerald', count: 3, durability: null };
       slots[2] = { id: 'diamond', count: 1, durability: null };
+      state.exploration.claimedRuins.push(ruinId);
       toast('发现遗迹战利品：遗迹长剑、绿宝石与钻石');
     }
     state.chests.set(key, slots);
@@ -3632,7 +3662,7 @@ function animate() {
     const chunkKey = `${cx},${cz}`;
     if (chunkKey !== state.exploredChunk) {
       if (recordExploredChunk(state.exploration, cx, cz)) state.saveDirty = true;
-      if (discoverNearbyRuins(state.exploration, state.seedNumber, player.position.x, player.position.z)) state.saveDirty = true;
+      if (discoverNearbyRuins(state.exploration, state.seedNumber, player.position.x, player.position.z, (site) => state.world.isRuinSiteValid(site))) state.saveDirty = true;
       state.exploredChunk = chunkKey;
     }
   }

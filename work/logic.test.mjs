@@ -6,7 +6,7 @@ import { ArrowManager } from '../src/projectiles.js';
 import { SheepManager, ChickenManager } from '../src/animals.js';
 import * as THREE from 'three';
 import { BLOCK } from '../src/world.js';
-import { createExplorationState, recordExploredChunk, discoverNearbyRuins, buildMapView, getRuinSite } from '../src/exploration.js';
+import { createExplorationState, restoreExplorationState, recordExploredChunk, discoverNearbyRuins, buildMapView, getRuinSite } from '../src/exploration.js';
 
 const inventory = new Inventory();
 assert.equal(inventory.slots[0].id, 'wooden_pickaxe');
@@ -23,6 +23,7 @@ const grid = (size, entries) => {
 };
 
 assert.equal(matchRecipe(grid(1, [[0, 'log']]), 1)?.id, 'planks');
+assert.equal(matchRecipe(grid(1, [[0, 'birch_log']]), 1)?.id, 'birch_planks');
 assert.equal(matchRecipe(grid(2, [[0, 'log'], [3, 'diamond']]), 2), null, 'unrelated items in a shapeless grid do not create a recipe');
 assert.equal(matchRecipe(grid(1, [[0, 'log', 2]]), 1)?.id, 'planks', 'a stack can satisfy a shapeless recipe without requiring its entire count');
 assert.equal(matchRecipe(grid(2, [[0, 'planks'], [2, 'planks']]), 2)?.id, 'stick');
@@ -40,6 +41,11 @@ assert.equal(matchRecipe(grid(3, [[0, 'stick'], [2, 'stick'], [3, 'stick'], [4, 
 assert.equal(matchRecipe(grid(3, [[0, 'iron_ingot'], [1, 'iron_ingot'], [2, 'iron_ingot'], [3, 'iron_ingot'], [5, 'iron_ingot']]), 3)?.id, 'iron_helmet');
 assert.equal(matchRecipe(grid(3, [[0, 'iron_ingot'], [2, 'iron_ingot'], [4, 'iron_ingot']]), 3)?.id, 'bucket');
 assert.equal(matchRecipe(grid(3, [[0, 'iron_ingot'], [3, 'iron_ingot'], [6, 'stick']]), 3)?.id, 'iron_sword');
+assert.equal(matchRecipe(grid(3, [[0, 'diamond'], [3, 'diamond'], [6, 'stick']]), 3)?.id, 'diamond_sword');
+assert.equal(matchRecipe(grid(3, [[0, 'diamond'], [1, 'diamond'], [2, 'diamond'], [3, 'diamond'], [5, 'diamond']]), 3)?.id, 'diamond_helmet');
+assert.equal(matchRecipe(grid(3, [[0, 'diamond'], [2, 'diamond'], [3, 'diamond'], [4, 'diamond'], [5, 'diamond'], [6, 'diamond'], [7, 'diamond'], [8, 'diamond']]), 3)?.id, 'diamond_chestplate');
+assert.equal(matchRecipe(grid(3, [[0, 'diamond'], [1, 'diamond'], [2, 'diamond'], [3, 'diamond'], [5, 'diamond'], [6, 'diamond'], [8, 'diamond']]), 3)?.id, 'diamond_leggings');
+assert.equal(matchRecipe(grid(3, [[0, 'diamond'], [2, 'diamond'], [3, 'diamond'], [5, 'diamond']]), 3)?.id, 'diamond_boots');
 assert.equal(matchRecipe(grid(3, [[0, 'wool'], [1, 'wool'], [2, 'wool'], [3, 'planks'], [4, 'planks'], [5, 'planks']]), 3)?.id, 'wool_bed');
 assert.equal(matchRecipe(grid(3, [[0, 'planks'], [1, 'stick'], [2, 'planks'], [3, 'planks'], [4, 'stick'], [5, 'planks']]), 3)?.id, 'fence');
 assert.equal(matchRecipe(grid(3, [[0, 'stick'], [1, 'planks'], [2, 'stick'], [3, 'stick'], [4, 'planks'], [5, 'stick']]), 3)?.id, 'fence_gate');
@@ -64,7 +70,7 @@ assert.equal(matchRecipe(grid(3, [[0, 'sugar'], [1, 'sugar'], [2, 'sugar']]), 3)
 assert.equal(matchRecipe(grid(2, [[0, 'charcoal'], [2, 'stick']]), 2)?.id, 'charcoal_torch');
 assert.equal(matchRecipe(grid(3, [[0, 'paper'], [1, 'paper'], [2, 'paper'], [3, 'paper'], [4, 'charcoal'], [5, 'paper'], [6, 'paper'], [7, 'paper'], [8, 'paper']]), 3)?.id, 'map');
 assert.equal(matchRecipe(grid(3, [[0, 'cobblestone'], [3, 'cobblestone'], [4, 'cobblestone'], [6, 'cobblestone'], [7, 'cobblestone'], [8, 'cobblestone']]), 3)?.id, 'cobblestone_stairs');
-assert.equal(RECIPES.length, 58);
+assert.equal(RECIPES.length, 64);
 assert.equal(ITEMS.wooden_hoe.tool, 'hoe');
 assert.equal(ITEMS.stone_hoe.tool, 'hoe');
 assert.equal(ITEMS.iron_hoe.unlock, undefined);
@@ -85,6 +91,9 @@ assert.equal(canFitRecipe(offhandRecipeInventory, RECIPES.find((recipe) => recip
 assert.equal(ITEMS.wheat_seeds.name, '小麦种子');
 assert.equal(ITEMS.wheat_seeds.maxStack, 64, 'wheat seeds stack for repeatable farming');
 assert.equal(ITEMS.ruin_blade.damage, 9, 'the ruin blade is a unique exploration reward');
+assert.equal(ITEMS.diamond_sword.damage, 10, 'the diamond sword upgrades late-game melee damage');
+assert.equal(ITEMS.diamond_helmet.armor + ITEMS.diamond_chestplate.armor + ITEMS.diamond_leggings.armor + ITEMS.diamond_boots.armor, 20, 'full diamond armor provides twenty defense');
+assert.equal(SMELTING.birch_log.result, 'charcoal', 'birch logs can be processed into charcoal');
 const exploration = createExplorationState();
 assert.equal(recordExploredChunk(exploration, 0, 0), true);
 assert.equal(recordExploredChunk(exploration, 0, 0), false, 'revisiting a chunk does not duplicate map records');
@@ -95,6 +104,10 @@ const mapView = buildMapView(exploration, 12345, ruin.x, ruin.z);
 assert.equal(mapView.cells.length, 81, 'the exploration map renders a 9 by 9 chunk grid');
 assert.ok(mapView.cells.some((cell) => cell.explored), 'the map shows explored chunks');
 assert.ok(mapView.nearest, 'the map exposes a nearby ruin clue');
+exploration.claimedRuins.push(ruin.id);
+assert.deepEqual(restoreExplorationState(exploration).claimedRuins, [ruin.id], 'ruin reward claims survive save restoration');
+const filteredMap = buildMapView(exploration, 12345, ruin.x, ruin.z, 4, () => false);
+assert.equal(filteredMap.nearest, null, 'invalid or overwritten ruin sites never become map clues');
 
 const furnace = createFurnaceState();
 furnace.slots[0] = { id: 'iron_ore', count: 2 };
@@ -491,4 +504,4 @@ targetManager.clear();
 arrows.clear();
 blockedArrows.clear();
 
-console.log('Logic tests passed: inventory, exact crafting consumption, charcoal torches, exploration maps, sheep and chicken breeding, persistent animals, arrows and skeletons, cave spawn rules, pathing, survival needs and item conservation.');
+console.log('Logic tests passed: inventory, exact crafting consumption, birch processing, diamond gear, charcoal torches, exploration maps and single-claim ruins, sheep and chicken breeding, persistent animals, arrows and skeletons, cave spawn rules, pathing, survival needs and item conservation.');

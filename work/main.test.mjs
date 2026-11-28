@@ -72,7 +72,7 @@ assert.deepEqual(runIronPickup({ mode: 'creative' }).events, [], 'creative picku
 assert.match(source, /spawnItemDrop\(stack\.id, stack\.count, x, y, z, stack\.durability, false\)/, 'save loading must disable runtime drop merging');
 assert.match(source, /exploration: state\.exploration/, 'exploration map records are included in world saves');
 assert.match(source, /state\.exploration = restoreExplorationState\(save\?\.exploration\)/, 'exploration map records restore from world saves');
-assert.match(source, /isRuinChest\(x, y, z\)[\s\S]*?ruin_blade/, 'ruin chests receive unique exploration loot');
+assert.match(source, /getRuinChestId\(x, y, z\)[\s\S]*?claimedRuins\.includes\(ruinId\)[\s\S]*?ruin_blade/, 'ruin chests receive unique loot only before the independent ruin claim is recorded');
 assert.match(source, /chickens: chickenManager\.serialize\(\)/, 'chicken state is included in world saves');
 assert.match(source, /chickenManager\.restore\(save\?\.chickens\)/, 'chicken state is restored from world saves');
 assert.match(source, /function feedChicken[\s\S]*?wheat_seeds/, 'chickens are bred with renewable wheat seeds');
@@ -361,6 +361,7 @@ const anvilState = {
   inventory: {
     slots: [{ id: 'stone_hoe', count: 1, durability: ITEMS.stone_hoe.durability }, { id: 'iron_ingot', count: 1, durability: null }],
     selected: 0,
+    armor: [null, null, null, null],
     countItem(id) { return this.slots.filter((stack) => stack?.id === id).reduce((sum, stack) => sum + stack.count, 0); },
     removeItem(id, count) {
       for (const stack of this.slots) {
@@ -397,7 +398,30 @@ assert.equal(interactBlock(), true);
 assert.deepEqual(anvilState.inventory.slots[0], { id: 'iron_hoe', count: 1, durability: ITEMS.iron_hoe.durability }, 'an anvil upgrades a stone hoe to a full-durability iron hoe');
 assert.equal(anvilState.inventory.slots[1], null, 'the upgrade consumes exactly one iron ingot');
 assert.equal(anvilState.saveDirty, true);
-assert.equal(anvilToasts.at(-1), '石锄已改造成铁锄');
+anvilState.inventory.slots[0] = { id: 'diamond_sword', count: 1, durability: 100 };
+anvilState.inventory.slots[1] = { id: 'diamond', count: 1, durability: null };
+interactBlock();
+assert.equal(anvilState.inventory.slots[0].durability, 100 + Math.floor(ITEMS.diamond_sword.durability * 0.25), 'an anvil restores twenty-five percent durability with one diamond');
+assert.equal(anvilState.inventory.slots[1], null, 'repair consumes exactly one diamond');
+const chestSection = source.slice(source.indexOf('function openChest'), source.indexOf('function activeTradeState'));
+const ruinChestState = {
+  gameStarted: true, paused: false, chests: new Map(), exploration: { claimedRuins: [] }, saveDirty: false,
+  world: { getRuinChestId: () => '1,1' },
+};
+const ruinChestToasts = [];
+const openRuinChest = new Function('state', 'ITEMS', 'chestKeyForBlock', 'toast', 'ui', 'renderInventory', 'document', `${chestSection}; return openChest;`)(
+  ruinChestState, ITEMS, (x, y, z) => `${x},${y},${z}`, (message) => ruinChestToasts.push(message),
+  { inventory: { classList: { add() {}, remove() {} } }, trade: { classList: { add() {} } } }, () => {}, { pointerLockElement: null },
+);
+openRuinChest(4, 8, 12);
+assert.equal(ruinChestState.chests.get('4,8,12')[0].id, 'ruin_blade', 'the first ruin chest opening grants the unique blade');
+assert.deepEqual(ruinChestState.exploration.claimedRuins, ['1,1'], 'the ruin reward claim is recorded independently of the chest');
+ruinChestState.chests.get('4,8,12').fill(null);
+ruinChestState.chests.delete('4,8,12');
+openRuinChest(4, 8, 12);
+assert.ok(ruinChestState.chests.get('4,8,12').every((stack) => stack === null), 'replacing an emptied ruin chest cannot duplicate its reward');
+assert.deepEqual(ruinChestState.exploration.claimedRuins, ['1,1'], 'replacement chests keep the original single claim');
+assert.equal(anvilToasts[0], '石锄已改造成铁锄');
 anvilState.inventory.slots[0] = { id: 'stone_hoe', count: 1, durability: 5 };
 assert.equal(interactBlock(), true);
 assert.deepEqual(anvilState.inventory.slots[0], { id: 'stone_hoe', count: 1, durability: 5 }, 'missing iron leaves the stone hoe unchanged');

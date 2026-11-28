@@ -616,9 +616,7 @@ let ruinSite = null;
 for (let gx = -3; gx <= 3 && !ruinSite; gx++) {
   for (let gz = -3; gz <= 3; gz++) {
     const site = getRuinSite(seed, gx, gz);
-    const village = ruinWorld.findNearestVillage(site.x, site.z);
-    if (ruinWorld.terrainHeight(site.x, site.z) <= SEA_LEVEL + 1) continue;
-    if (village && Math.hypot(village.x - site.x, village.z - site.z) < 52) continue;
+    if (!ruinWorld.isRuinSiteValid(site)) continue;
     ruinSite = site;
     break;
   }
@@ -629,6 +627,17 @@ ruinWorld.updateChunks(new THREE.Vector3(ruinSite.x + 0.5, ruinBase + 1, ruinSit
 assert.equal(ruinWorld.getBlock(ruinSite.x, ruinBase, ruinSite.z), BLOCK.CHEST, 'the ruin stamps a loot chest at its center');
 assert.equal(ruinWorld.isRuinChest(ruinSite.x, ruinBase, ruinSite.z), true, 'ruin chest coordinates are recognized for unique loot');
 assert.equal(ruinWorld.getBlock(ruinSite.x + 4, ruinBase + 1, ruinSite.z), BLOCK.STONE_BRICKS, 'the ruin has a distinct stone-brick tower shell');
+let invalidRuin = null;
+for (let gx = -3; gx <= 3 && !invalidRuin; gx++) {
+  for (let gz = -3; gz <= 3; gz++) {
+    const site = getRuinSite(seed, gx, gz);
+    if (ruinWorld.isRuinSiteValid(site)) continue;
+    invalidRuin = site;
+    break;
+  }
+}
+assert.ok(invalidRuin, 'invalid ocean or village-overlapping ruin candidates exist');
+assert.equal(ruinWorld.getRuinChestId(invalidRuin.x, ruinWorld.terrainHeight(invalidRuin.x, invalidRuin.z), invalidRuin.z), null, 'invalid ruin candidates never create loot chests');
 
 const saplingWorld = new VoxelWorld(new THREE.Scene(), seed);
 saplingWorld.updateChunks(new THREE.Vector3(2.5, 80, 2.5), true);
@@ -667,6 +676,25 @@ restoredSapling.updateChunks(new THREE.Vector3(8.5, 80, 8.5), true);
 assert.equal(restoredSapling.saplingGrowth.get('8,80,8'), 30, 'sapling growth survives save restoration');
 restoredSapling.setBlock(8, 80, 8, BLOCK.AIR);
 assert.equal(restoredSapling.saplingGrowth.has('8,80,8'), false, 'removing a sapling clears its growth metadata');
+const birchWorld = new VoxelWorld(new THREE.Scene(), seed);
+birchWorld.updateChunks(new THREE.Vector3(12.5, 80, 12.5), true);
+for (let y = 80; y <= 88; y++) {
+  for (let z = 8; z <= 16; z++) {
+    for (let x = 8; x <= 16; x++) birchWorld.setBlock(x, y, z, BLOCK.AIR);
+  }
+}
+birchWorld.setBlock(12, 79, 12, BLOCK.GRASS);
+birchWorld.setBlock(12, 80, 12, BLOCK.BIRCH_SAPLING, { saplingGrowth: 0 });
+assert.equal(birchWorld.updateSaplings(180), 1, 'birch saplings mature into trees');
+assert.equal(birchWorld.getBlock(12, 81, 12), BLOCK.BIRCH_LOG, 'birch saplings grow white birch logs');
+let birchLeaves = 0;
+for (let y = 81; y <= 88; y++) {
+  for (let z = 8; z <= 16; z++) {
+    for (let x = 8; x <= 16; x++) if (birchWorld.getBlock(x, y, z) === BLOCK.BIRCH_LEAVES) birchLeaves++;
+  }
+}
+assert.ok(birchLeaves >= 10, 'birch saplings grow a white-birch leaf canopy');
+assert.equal(BLOCKS[BLOCK.BIRCH_LEAVES].drop, 'birch_sapling', 'birch leaves replant white birch trees');
 assert.equal(restoredDoors.canEntityFit(4.5, 80, 0.5, 0.29, 1.72), true);
 
-console.log('World tests passed: infinite terrain, birch forests, villages, ruins, streaming, v3 saves, crops, sugarcane regrowth, stateful two-voxel doors, ladders, saplings, slabs/stairs/fences/gates with shape collision and raycasts, finite water flow, recession and persistence.');
+console.log('World tests passed: infinite terrain, birch forests and saplings, villages, valid-only ruins, streaming, v3 saves, crops, sugarcane regrowth, stateful two-voxel doors, ladders, saplings, slabs/stairs/fences/gates with shape collision and raycasts, finite water flow, recession and persistence.');

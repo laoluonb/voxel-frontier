@@ -78,6 +78,8 @@ export const BLOCK = Object.freeze({
   SANDSTONE_SLAB: 47,
   BIRCH_LOG: 48,
   BIRCH_LEAVES: 49,
+  BIRCH_PLANKS: 50,
+  BIRCH_SAPLING: 51,
 });
 
 export const BLOCKS = {
@@ -129,8 +131,14 @@ export const BLOCKS = {
   [BLOCK.SUGARCANE]: { name: '甘蔗', key: 'sugarcane', tiles: [27, 27, 27, 27, 27, 27], color: '#7fb54b', hardness: 0.05, solid: false, transparent: true },
   [BLOCK.GRAVEL]: { name: '沙砾', key: 'gravel', tiles: [5, 5, 5, 5, 5, 5], color: '#8a8780', hardness: 0.6, tool: 'shovel', extraDrops: [{ id: 'flint', count: 1, chance: 0.25 }] },
   [BLOCK.BIRCH_LOG]: { name: '白桦原木', key: 'birch_log', tiles: [35, 35, 36, 36, 35, 35], color: '#d8d3bd', hardness: 1.25, tool: 'axe' },
-  [BLOCK.BIRCH_LEAVES]: { name: '白桦树叶', key: 'birch_leaves', tiles: [37, 37, 37, 37, 37, 37], color: '#6f9b52', hardness: 0.28, tool: 'shears' },
+  [BLOCK.BIRCH_LEAVES]: { name: '白桦树叶', key: 'birch_leaves', tiles: [37, 37, 37, 37, 37, 37], color: '#6f9b52', hardness: 0.28, tool: 'shears', drop: 'birch_sapling' },
+  [BLOCK.BIRCH_PLANKS]: { name: '白桦木板', key: 'birch_planks', tiles: [38, 38, 38, 38, 38, 38], color: '#c8b487', hardness: 1, tool: 'axe' },
+  [BLOCK.BIRCH_SAPLING]: { name: '白桦树苗', key: 'birch_sapling', tiles: [39, 39, 39, 39, 39, 39], color: '#6f9b52', hardness: 0.05, solid: false },
 };
+
+function isSaplingBlock(id) {
+  return id === BLOCK.SAPLING || id === BLOCK.BIRCH_SAPLING;
+}
 
 export const FACES = [
   { normal: [1, 0, 0], corners: [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]], shade: 0.83 },
@@ -587,6 +595,25 @@ export function createAtlasTexture() {
     ctx.clearRect(22, 10, 2, 3);
     ctx.clearRect(12, 24, 3, 2);
     ctx.clearRect(27, 26, 3, 3);
+  });
+  tile(38, () => {
+    noisyFill(ctx, 0, 0, '#c8b487', 0.08, 38, 24);
+    ctx.fillStyle = '#9b825b';
+    for (let y = 7; y < 32; y += 8) ctx.fillRect(0, y, 32, 1);
+    ctx.fillRect(9, 0, 1, 7);
+    ctx.fillRect(24, 8, 1, 7);
+    ctx.fillRect(15, 16, 1, 7);
+    ctx.fillRect(5, 24, 1, 8);
+  });
+  tile(39, () => {
+    noisyFill(ctx, 0, 0, '#6f9b52', 0.12, 39, 20);
+    ctx.fillStyle = '#765033';
+    ctx.fillRect(14, 17, 4, 15);
+    ctx.fillStyle = '#82ad61';
+    ctx.fillRect(7, 9, 18, 12);
+    ctx.fillRect(12, 5, 10, 17);
+    ctx.fillStyle = '#a4c67b';
+    ctx.fillRect(10, 8, 8, 5);
   });
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -1193,9 +1220,15 @@ export class VoxelWorld {
     }
   }
 
+  isRuinSiteValid(site) {
+    if (this.terrainHeight(site.x, site.z) <= SEA_LEVEL + 1) return false;
+    const village = this.findNearestVillage(site.x, site.z);
+    return !village || Math.hypot(village.x - site.x, village.z - site.z) >= VILLAGE_RADIUS + 12;
+  }
+
   stampRuin(data, startX, startZ, site) {
+    if (!this.isRuinSiteValid(site)) return;
     const base = this.terrainHeight(site.x, site.z);
-    if (base <= SEA_LEVEL + 1) return;
     const put = (x, y, z, id) => {
       if (x < startX || x >= startX + CHUNK_SIZE || z < startZ || z >= startZ + CHUNK_SIZE || y < 0 || y >= WORLD_HEIGHT) return;
       data[this.index(x - startX, y, z - startZ)] = id;
@@ -1334,7 +1367,9 @@ export class VoxelWorld {
       }
     }
 
-    for (const site of getRuinSitesNear(this.seed, cx, cz, 1)) this.stampRuin(data, startX, startZ, site);
+    for (const site of getRuinSitesNear(this.seed, cx, cz, 1)) {
+      if (this.isRuinSiteValid(site)) this.stampRuin(data, startX, startZ, site);
+    }
     for (const village of villages) this.stampVillage(data, startX, startZ, village);
 
     const key = this.chunkKey(cx, cz);
@@ -1359,12 +1394,17 @@ export class VoxelWorld {
     return new THREE.Vector3(0.5, this.getSurfaceY(0, 0) + 1.01, 0.5);
   }
 
-  isRuinChest(x, y, z) {
+  getRuinChestId(x, y, z) {
     const cx = Math.floor(x / CHUNK_SIZE);
     const cz = Math.floor(z / CHUNK_SIZE);
-    return getRuinSitesNear(this.seed, cx, cz, 1).some((site) =>
-      site.x === x && site.z === z && this.terrainHeight(site.x, site.z) === y,
+    const site = getRuinSitesNear(this.seed, cx, cz, 1).find((candidate) =>
+      candidate.x === x && candidate.z === z && this.terrainHeight(candidate.x, candidate.z) === y,
     );
+    return site && this.isRuinSiteValid(site) ? site.id : null;
+  }
+
+  isRuinChest(x, y, z) {
+    return this.getRuinChestId(x, y, z) !== null;
   }
 
   createVillager(village, index) {
@@ -1610,7 +1650,7 @@ export class VoxelWorld {
       this.caneGrowth.delete(cropKey);
     }
     const saplingKey = `${x},${y},${z}`;
-    if (id === BLOCK.SAPLING) {
+    if (isSaplingBlock(id)) {
       if (Number.isFinite(options.saplingGrowth)) this.saplingGrowth.set(saplingKey, clamp(options.saplingGrowth, 0, SAPLING_GROWTH_SECONDS));
       else if (!this.saplingGrowth.has(saplingKey)) this.saplingGrowth.set(saplingKey, 0);
     } else {
@@ -1755,7 +1795,7 @@ export class VoxelWorld {
   }
 
   canGrowSapling(x, y, z) {
-    if (!this.inBounds(x, y, z) || this.getBlock(x, y, z) !== BLOCK.SAPLING) return false;
+    if (!this.inBounds(x, y, z) || !isSaplingBlock(this.getBlock(x, y, z))) return false;
     if (![BLOCK.GRASS, BLOCK.DIRT].includes(this.getBlock(x, y - 1, z))) return false;
     for (let dy = 1; dy <= 7; dy++) {
       if (!this.inBounds(x, y + dy, z) || this.getBlock(x, y + dy, z) !== BLOCK.AIR) return false;
@@ -1767,7 +1807,7 @@ export class VoxelWorld {
           if (Math.abs(dx) === radius && Math.abs(dz) === radius && hash2(x + dx, z + dz, this.seed + dy) > 0.5) continue;
           if (!this.inBounds(x + dx, y + dy, z + dz)) return false;
           const id = this.getBlock(x + dx, y + dy, z + dz);
-          if (id !== BLOCK.AIR && id !== BLOCK.LEAVES) return false;
+          if (id !== BLOCK.AIR && id !== BLOCK.LEAVES && id !== BLOCK.BIRCH_LEAVES) return false;
         }
       }
     }
@@ -1776,14 +1816,15 @@ export class VoxelWorld {
 
   growSapling(x, y, z) {
     if (!this.canGrowSapling(x, y, z)) return false;
+    const birch = this.getBlock(x, y, z) === BLOCK.BIRCH_SAPLING;
     const height = 4 + Math.floor(hash2(x, z, this.seed + 710) * 2);
-    for (let dy = 1; dy <= height; dy++) this.setBlock(x, y + dy, z, BLOCK.LOG);
+    for (let dy = 1; dy <= height; dy++) this.setBlock(x, y + dy, z, birch ? BLOCK.BIRCH_LOG : BLOCK.LOG);
     for (let dy = height - 2; dy <= height + 1; dy++) {
       const radius = dy >= height ? 1 : 2;
       for (let dz = -radius; dz <= radius; dz++) {
         for (let dx = -radius; dx <= radius; dx++) {
           if (Math.abs(dx) === radius && Math.abs(dz) === radius && hash2(x + dx, z + dz, this.seed + dy) > 0.5) continue;
-          if (this.getBlock(x + dx, y + dy, z + dz) === BLOCK.AIR) this.setBlock(x + dx, y + dy, z + dz, BLOCK.LEAVES);
+          if (this.getBlock(x + dx, y + dy, z + dz) === BLOCK.AIR) this.setBlock(x + dx, y + dy, z + dz, birch ? BLOCK.BIRCH_LEAVES : BLOCK.LEAVES);
         }
       }
     }
@@ -1866,7 +1907,7 @@ export class VoxelWorld {
     const v1 = 1 - ty / ATLAS_ROWS - epsilon;
     const uv = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
     const isTorch = id === BLOCK.TORCH;
-    const isSapling = id === BLOCK.SAPLING;
+    const isSapling = isSaplingBlock(id);
     const variation = 0.96 + hash3(x, y, z, this.seed + 77) * 0.08;
     const depthShade = isTorch || definition.emissive ? 1 : 1 / (1 + Math.max(0, TERRAIN_OFFSET + 18 - y) * 0.035);
 
@@ -1945,7 +1986,7 @@ export class VoxelWorld {
       if (id === BLOCK.DOOR || id === BLOCK.LADDER || BLOCKS[id]?.shape) {
         const modelDistance = this.raycastBlockModel(x, y, z, id, origin, direction, distance, Math.min(maxDistance, maxX, maxY, maxZ), solidOnly);
         if (modelDistance !== null) return { type: 'block', x, y, z, id, previous, distance: modelDistance };
-      } else if (id === BLOCK.SAPLING && !solidOnly) {
+      } else if (isSaplingBlock(id) && !solidOnly) {
         const near = this.rayBoxDistance(origin, direction, { x: x + 0.5, y: y + 0.41, z: z + 0.5, halfX: 0.32, halfY: 0.41, halfZ: 0.32 }, distance, Math.min(maxDistance, maxX, maxY, maxZ));
         if (near !== null) return { type: 'block', x, y, z, id, previous, distance: near };
       } else if ((id === BLOCK.BROWN_MUSHROOM || id === BLOCK.RED_MUSHROOM) && !solidOnly) {
@@ -2816,7 +2857,7 @@ export class VoxelWorld {
         const [x, y, z, growth] = entry;
         if (![x, y, z].every(Number.isInteger) || !this.inBounds(x, y, z) || !Number.isFinite(growth) || growth < 0) continue;
         const key = `${x},${y},${z}`;
-        if (this.edits.has(key) && this.edits.get(key) !== BLOCK.SAPLING) continue;
+        if (this.edits.has(key) && !isSaplingBlock(this.edits.get(key))) continue;
         this.saplingGrowth.set(key, clamp(growth, 0, SAPLING_GROWTH_SECONDS));
       }
     }
