@@ -1,0 +1,674 @@
+import { BLOCK, BLOCKS } from './world.js';
+
+export const ITEMS = {};
+
+for (const [id, definition] of Object.entries(BLOCKS)) {
+  if ([BLOCK.AIR, BLOCK.WATER, BLOCK.BEDROCK].includes(Number(id)) || definition.item === false) continue;
+  ITEMS[definition.key] = {
+    id: definition.key,
+    name: definition.name,
+    type: 'block',
+    blockId: Number(id),
+    color: definition.color,
+    maxStack: 64,
+  };
+}
+
+Object.assign(ITEMS, {
+  stick: { id: 'stick', name: '木棍', type: 'material', color: '#9a7046', maxStack: 64 },
+  coal: { id: 'coal', name: '煤炭', type: 'material', fuel: 40, color: '#303537', maxStack: 64 },
+  charcoal: { id: 'charcoal', name: '木炭', type: 'material', fuel: 30, color: '#41403b', maxStack: 64 },
+  emerald: { id: 'emerald', name: '绿宝石', type: 'material', color: '#35d071', maxStack: 64 },
+  wheat: { id: 'wheat', name: '小麦', type: 'material', color: '#d2b84f', maxStack: 64 },
+  bread: { id: 'bread', name: '面包', type: 'food', hunger: 6, saturation: 7, color: '#c99349', maxStack: 64 },
+  rotten_flesh: { id: 'rotten_flesh', name: '腐肉', type: 'food', hunger: 4, saturation: 0.5, color: '#8c5946', maxStack: 64 },
+  raw_mutton: { id: 'raw_mutton', name: '生羊肉', type: 'food', hunger: 3, saturation: 2, color: '#c46d62', maxStack: 64 },
+  cooked_mutton: { id: 'cooked_mutton', name: '熟羊肉', type: 'food', hunger: 8, saturation: 12, color: '#8b563b', maxStack: 64 },
+  wool: { id: 'wool', name: '羊毛', type: 'material', color: '#e6e2d5', maxStack: 64 },
+  string: { id: 'string', name: '线', type: 'material', color: '#d8d6ca', maxStack: 64 },
+  feather: { id: 'feather', name: '羽毛', type: 'material', color: '#e8e8df', maxStack: 64 },
+  flint: { id: 'flint', name: '燧石', type: 'material', color: '#50575a', maxStack: 64 },
+  arrow: { id: 'arrow', name: '箭', type: 'material', color: '#bda77d', maxStack: 64 },
+  bowl: { id: 'bowl', name: '碗', type: 'material', color: '#b98955', maxStack: 16 },
+  mushroom_stew: { id: 'mushroom_stew', name: '蘑菇汤', type: 'food', hunger: 6, saturation: 7, color: '#a47b54', maxStack: 16, returnItem: 'bowl' },
+  sugar: { id: 'sugar', name: '糖', type: 'material', color: '#e8e5d8', maxStack: 64 },
+  paper: { id: 'paper', name: '纸', type: 'material', color: '#d8d5c5', maxStack: 64 },
+  cookie: { id: 'cookie', name: '曲奇', type: 'food', hunger: 2, saturation: 0.5, color: '#9b6b3f', maxStack: 64 },
+  bucket: { id: 'bucket', name: '空桶', type: 'tool', color: '#aeb8bc', maxStack: 1 },
+  water_bucket: { id: 'water_bucket', name: '水桶', type: 'tool', color: '#4b94ce', maxStack: 1 },
+  wheat_seeds: { id: 'wheat_seeds', name: '小麦种子', type: 'material', color: '#8f9f4a', maxStack: 64 },
+  iron_ingot: { id: 'iron_ingot', name: '铁锭', type: 'material', color: '#c8d0d2', maxStack: 64 },
+  diamond: { id: 'diamond', name: '钻石', type: 'material', color: '#54d7cf', maxStack: 64 },
+  wooden_pickaxe: { id: 'wooden_pickaxe', name: '木镐', type: 'tool', tool: 'pickaxe', tier: 1, speed: 2.4, durability: 60, color: '#b68a55', maxStack: 1 },
+  stone_pickaxe: { id: 'stone_pickaxe', name: '石镐', type: 'tool', tool: 'pickaxe', tier: 2, speed: 4.2, durability: 132, color: '#85898b', maxStack: 1 },
+  iron_pickaxe: { id: 'iron_pickaxe', name: '铁镐', type: 'tool', tool: 'pickaxe', tier: 3, speed: 6.5, durability: 251, color: '#d1d9db', maxStack: 1 },
+  diamond_pickaxe: { id: 'diamond_pickaxe', name: '钻石镐', type: 'tool', tool: 'pickaxe', tier: 4, speed: 9, durability: 1562, color: '#54d7cf', maxStack: 1 },
+  wooden_sword: { id: 'wooden_sword', name: '木剑', type: 'tool', tool: 'sword', damage: 4, speed: 1.5, durability: 60, color: '#b68a55', maxStack: 1 },
+  stone_sword: { id: 'stone_sword', name: '石剑', type: 'tool', tool: 'sword', damage: 6, speed: 1.5, durability: 132, color: '#85898b', maxStack: 1 },
+  iron_sword: { id: 'iron_sword', name: '铁剑', type: 'tool', tool: 'sword', damage: 8, speed: 1.6, durability: 251, color: '#d1d9db', maxStack: 1 },
+  bow: { id: 'bow', name: '弓', type: 'tool', tool: 'bow', damage: 6, durability: 385, color: '#9a7046', maxStack: 1 },
+  shield: { id: 'shield', name: '盾牌', type: 'tool', tool: 'shield', durability: 336, color: '#9a7046', maxStack: 1 },
+  shears: { id: 'shears', name: '剪刀', type: 'tool', tool: 'shears', durability: 238, color: '#c8d0d2', maxStack: 1 },
+  iron_helmet: { id: 'iron_helmet', name: '铁头盔', type: 'armor', armorSlot: 0, armor: 2, durability: 136, color: '#c8d0d2', maxStack: 1 },
+  iron_chestplate: { id: 'iron_chestplate', name: '铁胸甲', type: 'armor', armorSlot: 1, armor: 6, durability: 241, color: '#c8d0d2', maxStack: 1 },
+  iron_leggings: { id: 'iron_leggings', name: '铁护腿', type: 'armor', armorSlot: 2, armor: 5, durability: 226, color: '#c8d0d2', maxStack: 1 },
+  iron_boots: { id: 'iron_boots', name: '铁靴子', type: 'armor', armorSlot: 3, armor: 2, durability: 197, color: '#c8d0d2', maxStack: 1 },
+  wooden_axe: { id: 'wooden_axe', name: '木斧', type: 'tool', tool: 'axe', tier: 1, speed: 2.5, durability: 60, color: '#b68a55', maxStack: 1 },
+  stone_axe: { id: 'stone_axe', name: '石斧', type: 'tool', tool: 'axe', tier: 2, speed: 4, durability: 132, color: '#85898b', maxStack: 1 },
+  iron_axe: { id: 'iron_axe', name: '铁斧', type: 'tool', tool: 'axe', tier: 3, speed: 6, durability: 251, color: '#d1d9db', maxStack: 1 },
+  wooden_shovel: { id: 'wooden_shovel', name: '木锹', type: 'tool', tool: 'shovel', tier: 1, speed: 2.5, durability: 60, color: '#b68a55', maxStack: 1 },
+  stone_shovel: { id: 'stone_shovel', name: '石锹', type: 'tool', tool: 'shovel', tier: 2, speed: 4, durability: 132, color: '#85898b', maxStack: 1 },
+  iron_shovel: { id: 'iron_shovel', name: '铁锹', type: 'tool', tool: 'shovel', tier: 3, speed: 6, durability: 251, color: '#d1d9db', maxStack: 1 },
+  wooden_hoe: { id: 'wooden_hoe', name: '木锄', type: 'tool', tool: 'hoe', tier: 1, speed: 2.5, durability: 60, color: '#b68a55', maxStack: 1 },
+  stone_hoe: { id: 'stone_hoe', name: '石锄', type: 'tool', tool: 'hoe', tier: 2, speed: 4, durability: 132, color: '#85898b', maxStack: 1 },
+  iron_hoe: { id: 'iron_hoe', name: '铁锄', type: 'tool', tool: 'hoe', tier: 3, speed: 6, durability: 251, color: '#d1d9db', maxStack: 1 },
+});
+
+Object.assign(ITEMS.log, { fuel: 15 });
+Object.assign(ITEMS.planks, { fuel: 10 });
+
+export const RECIPES = [
+  { id: 'planks', name: '橡木木板', size: 1, shapeless: true, ingredients: [{ id: 'log', count: 1 }], result: { id: 'planks', count: 4 } },
+  { id: 'stick', name: '木棍', size: 2, pattern: ['P', 'P'], key: { P: 'planks' }, result: { id: 'stick', count: 4 } },
+  { id: 'bread', name: '面包', size: 3, pattern: ['WWW'], key: { W: 'wheat' }, result: { id: 'bread', count: 1 } },
+  { id: 'crafting_table', name: '工作台', size: 2, pattern: ['PP', 'PP'], key: { P: 'planks' }, result: { id: 'crafting_table', count: 1 } },
+  { id: 'stone_bricks', name: '石砖', size: 2, pattern: ['SS', 'SS'], key: { S: 'stone' }, result: { id: 'stone_bricks', count: 4 } },
+  { id: 'sandstone', name: '砂岩', size: 2, pattern: ['SS', 'SS'], key: { S: 'sand' }, result: { id: 'sandstone', count: 4 } },
+  { id: 'torch', name: '火把', size: 2, pattern: ['C', 'S'], key: { C: 'coal', S: 'stick' }, result: { id: 'torch', count: 4 } },
+  { id: 'wooden_pickaxe', name: '木镐', size: 3, pattern: ['PPP', ' S ', ' S '], key: { P: 'planks', S: 'stick' }, result: { id: 'wooden_pickaxe', count: 1 } },
+  { id: 'stone_pickaxe', name: '石镐', size: 3, pattern: ['CCC', ' S ', ' S '], key: { C: 'cobblestone', S: 'stick' }, result: { id: 'stone_pickaxe', count: 1 } },
+  { id: 'iron_pickaxe', name: '铁镐', size: 3, pattern: ['III', ' S ', ' S '], key: { I: 'iron_ingot', S: 'stick' }, result: { id: 'iron_pickaxe', count: 1 } },
+  { id: 'diamond_pickaxe', name: '钻石镐', size: 3, pattern: ['DDD', ' S ', ' S '], key: { D: 'diamond', S: 'stick' }, result: { id: 'diamond_pickaxe', count: 1 } },
+  { id: 'wooden_sword', name: '木剑', size: 3, pattern: ['P', 'P', 'S'], key: { P: 'planks', S: 'stick' }, result: { id: 'wooden_sword', count: 1 } },
+  { id: 'stone_sword', name: '石剑', size: 3, pattern: ['C', 'C', 'S'], key: { C: 'cobblestone', S: 'stick' }, result: { id: 'stone_sword', count: 1 } },
+  { id: 'iron_sword', name: '铁剑', size: 3, pattern: ['I', 'I', 'S'], key: { I: 'iron_ingot', S: 'stick' }, result: { id: 'iron_sword', count: 1 } },
+  { id: 'bow', name: '弓', size: 3, pattern: [' ST', 'S T', ' ST'], key: { S: 'stick', T: 'string' }, result: { id: 'bow', count: 1 } },
+  { id: 'arrow', name: '箭', size: 3, shapeless: true, ingredients: [{ id: 'stick', count: 1 }, { id: 'string', count: 1 }, { id: 'flint', count: 1 }, { id: 'feather', count: 1 }], result: { id: 'arrow', count: 4 } },
+  { id: 'shield', name: '盾牌', size: 3, pattern: ['PIP', 'III', ' I '], key: { P: 'planks', I: 'iron_ingot' }, result: { id: 'shield', count: 1 } },
+  { id: 'shears', name: '剪刀', size: 2, pattern: ['I ', ' I'], key: { I: 'iron_ingot' }, result: { id: 'shears', count: 1 } },
+  { id: 'bowl', name: '碗', size: 3, pattern: ['P P', ' P '], key: { P: 'planks' }, result: { id: 'bowl', count: 1 } },
+  { id: 'mushroom_stew', name: '蘑菇汤', size: 3, shapeless: true, ingredients: [{ id: 'bowl', count: 1 }, { id: 'brown_mushroom', count: 1 }, { id: 'red_mushroom', count: 1 }], result: { id: 'mushroom_stew', count: 1 } },
+  { id: 'sugar', name: '糖', size: 1, shapeless: true, ingredients: [{ id: 'sugarcane', count: 1 }], result: { id: 'sugar', count: 1 } },
+  { id: 'paper', name: '纸', size: 3, pattern: ['SSS'], key: { S: 'sugar' }, result: { id: 'paper', count: 3 } },
+  { id: 'cookie', name: '曲奇', size: 3, shapeless: true, ingredients: [{ id: 'wheat', count: 3 }, { id: 'sugar', count: 2 }], result: { id: 'cookie', count: 8 } },
+  { id: 'trapdoor', name: '橡木活板门', size: 3, pattern: ['PPP', 'PPP'], key: { P: 'planks' }, result: { id: 'trapdoor', count: 2 } },
+  { id: 'cobblestone_stairs', name: '圆石楼梯', size: 3, pattern: ['C  ', 'CC ', 'CCC'], key: { C: 'cobblestone' }, result: { id: 'cobblestone_stairs', count: 4 } },
+  { id: 'cobblestone_slab', name: '圆石半砖', size: 3, pattern: ['CCC'], key: { C: 'cobblestone' }, result: { id: 'cobblestone_slab', count: 6 } },
+  { id: 'stone_stairs', name: '石头楼梯', size: 3, pattern: ['C  ', 'CC ', 'CCC'], key: { C: 'stone' }, result: { id: 'stone_stairs', count: 4 } },
+  { id: 'stone_slab', name: '石头半砖', size: 3, pattern: ['CCC'], key: { C: 'stone' }, result: { id: 'stone_slab', count: 6 } },
+  { id: 'stone_brick_stairs', name: '石砖楼梯', size: 3, pattern: ['C  ', 'CC ', 'CCC'], key: { C: 'stone_bricks' }, result: { id: 'stone_brick_stairs', count: 4 } },
+  { id: 'stone_brick_slab', name: '石砖半砖', size: 3, pattern: ['CCC'], key: { C: 'stone_bricks' }, result: { id: 'stone_brick_slab', count: 6 } },
+  { id: 'sandstone_stairs', name: '砂岩楼梯', size: 3, pattern: ['C  ', 'CC ', 'CCC'], key: { C: 'sandstone' }, result: { id: 'sandstone_stairs', count: 4 } },
+  { id: 'sandstone_slab', name: '砂岩半砖', size: 3, pattern: ['CCC'], key: { C: 'sandstone' }, result: { id: 'sandstone_slab', count: 6 } },
+  { id: 'wooden_axe', name: '木斧', size: 3, pattern: ['PP', 'PS', ' S'], key: { P: 'planks', S: 'stick' }, result: { id: 'wooden_axe', count: 1 } },
+  { id: 'stone_axe', name: '石斧', size: 3, pattern: ['CC', 'CS', ' S'], key: { C: 'cobblestone', S: 'stick' }, result: { id: 'stone_axe', count: 1 } },
+  { id: 'iron_axe', name: '铁斧', size: 3, pattern: ['II', 'IS', ' S'], key: { I: 'iron_ingot', S: 'stick' }, result: { id: 'iron_axe', count: 1 } },
+  { id: 'wooden_shovel', name: '木锹', size: 3, pattern: ['P', 'S', 'S'], key: { P: 'planks', S: 'stick' }, result: { id: 'wooden_shovel', count: 1 } },
+  { id: 'stone_shovel', name: '石锹', size: 3, pattern: ['C', 'S', 'S'], key: { C: 'cobblestone', S: 'stick' }, result: { id: 'stone_shovel', count: 1 } },
+  { id: 'iron_shovel', name: '铁锹', size: 3, pattern: ['I', 'S', 'S'], key: { I: 'iron_ingot', S: 'stick' }, result: { id: 'iron_shovel', count: 1 } },
+  { id: 'wooden_hoe', name: '木锄', size: 3, pattern: ['PP', ' S', ' S'], key: { P: 'planks', S: 'stick' }, result: { id: 'wooden_hoe', count: 1 } },
+  { id: 'stone_hoe', name: '石锄', size: 3, pattern: ['CC', ' S', ' S'], key: { C: 'cobblestone', S: 'stick' }, result: { id: 'stone_hoe', count: 1 } },
+  { id: 'iron_hoe', name: '铁锄', size: 3, pattern: ['II', ' S', ' S'], key: { I: 'iron_ingot', S: 'stick' }, result: { id: 'iron_hoe', count: 1 } },
+  { id: 'furnace', name: '熔炉', size: 3, pattern: ['CCC', 'C C', 'CCC'], key: { C: 'cobblestone' }, result: { id: 'furnace', count: 1 } },
+  { id: 'chest', name: '箱子', size: 3, pattern: ['PPP', 'P P', 'PPP'], key: { P: 'planks' }, result: { id: 'chest', count: 1 } },
+  { id: 'bed', name: '简易床', size: 3, pattern: ['PPP', 'SSS'], key: { P: 'planks', S: 'stick' }, result: { id: 'bed', count: 1 } },
+  { id: 'wool_bed', name: '羊毛床', size: 3, pattern: ['WWW', 'PPP'], key: { W: 'wool', P: 'planks' }, result: { id: 'bed', count: 1 } },
+  { id: 'fence', name: '橡木栅栏', size: 3, pattern: ['PSP', 'PSP'], key: { P: 'planks', S: 'stick' }, result: { id: 'fence', count: 3 } },
+  { id: 'fence_gate', name: '橡木栅栏门', size: 3, pattern: ['SPS', 'SPS'], key: { P: 'planks', S: 'stick' }, result: { id: 'fence_gate', count: 1 } },
+  { id: 'stairs', name: '橡木楼梯', size: 3, pattern: ['P  ', 'PP ', 'PPP'], key: { P: 'planks' }, result: { id: 'stairs', count: 4 } },
+  { id: 'slab', name: '橡木半砖', size: 3, pattern: ['PPP'], key: { P: 'planks' }, result: { id: 'slab', count: 6 } },
+  { id: 'door', name: '橡木门', size: 3, pattern: ['PP', 'PP', 'PP'], key: { P: 'planks' }, result: { id: 'door', count: 1 } },
+  { id: 'ladder', name: '梯子', size: 3, pattern: ['S S', 'SSS', 'S S'], key: { S: 'stick' }, result: { id: 'ladder', count: 3 } },
+  { id: 'bucket', name: '空桶', size: 3, pattern: ['I I', ' I '], key: { I: 'iron_ingot' }, result: { id: 'bucket', count: 1 } },
+  { id: 'iron_helmet', name: '铁头盔', size: 3, pattern: ['III', 'I I'], key: { I: 'iron_ingot' }, result: { id: 'iron_helmet', count: 1 } },
+  { id: 'iron_chestplate', name: '铁胸甲', size: 3, pattern: ['I I', 'III', 'III'], key: { I: 'iron_ingot' }, result: { id: 'iron_chestplate', count: 1 } },
+  { id: 'iron_leggings', name: '铁护腿', size: 3, pattern: ['III', 'I I', 'I I'], key: { I: 'iron_ingot' }, result: { id: 'iron_leggings', count: 1 } },
+  { id: 'iron_boots', name: '铁靴子', size: 3, pattern: ['I I', 'I I'], key: { I: 'iron_ingot' }, result: { id: 'iron_boots', count: 1 } },
+];
+
+export const SMELTING = {
+  iron_ore: { result: 'iron_ingot', time: 3 },
+  sand: { result: 'glass', time: 2.5 },
+  cobblestone: { result: 'stone', time: 3 },
+  log: { result: 'charcoal', time: 4 },
+  raw_mutton: { result: 'cooked_mutton', time: 4 },
+};
+
+export function recipeRequirements(recipe) {
+  const requirements = new Map();
+  if (recipe.shapeless) {
+    recipe.ingredients.forEach(({ id, count }) => requirements.set(id, count));
+  } else {
+    for (const row of recipe.pattern) {
+      for (const symbol of row) {
+        if (symbol === ' ') continue;
+        const id = recipe.key[symbol];
+        requirements.set(id, (requirements.get(id) || 0) + 1);
+      }
+    }
+  }
+  return requirements;
+}
+
+export function matchRecipe(slots, size) {
+  for (const recipe of RECIPES) {
+    if (recipe.size > size) continue;
+    if (recipe.shapeless) {
+      const needed = recipeRequirements(recipe);
+      const available = new Map();
+      slots.forEach((stack) => {
+        if (stack) available.set(stack.id, (available.get(stack.id) || 0) + stack.count);
+      });
+      const totalNeeded = [...needed.values()].reduce((sum, count) => sum + count, 0);
+      const occupiedSlots = slots.filter(Boolean).length;
+      if ([...needed].every(([id, count]) => (available.get(id) || 0) >= count) && occupiedSlots === totalNeeded) return recipe;
+      continue;
+    }
+    const height = recipe.pattern.length;
+    const width = Math.max(...recipe.pattern.map((row) => row.length));
+    for (let offsetY = 0; offsetY + height <= size; offsetY++) {
+      for (let offsetX = 0; offsetX + width <= size; offsetX++) {
+        let matches = true;
+        for (let y = 0; y < size && matches; y++) {
+          for (let x = 0; x < size; x++) {
+            const localY = y - offsetY;
+            const localX = x - offsetX;
+            const inPattern = localY >= 0 && localY < height && localX >= 0 && localX < width;
+            const symbol = inPattern ? (recipe.pattern[localY][localX] || ' ') : ' ';
+            const expected = symbol === ' ' ? null : recipe.key[symbol];
+            const actual = slots[y * size + x]?.id || null;
+            if (actual !== expected) { matches = false; break; }
+          }
+        }
+        if (matches) return recipe;
+      }
+    }
+  }
+  return null;
+}
+
+export function canFitRecipe(inventory, recipe) {
+  const stacks = Array.isArray(inventory) ? inventory : [...inventory.slots, inventory.offhand];
+  const available = new Map();
+  stacks.forEach((stack) => {
+    if (stack) available.set(stack.id, (available.get(stack.id) || 0) + stack.count);
+  });
+  return [...recipeRequirements(recipe)].every(([id, count]) => (available.get(id) || 0) >= count);
+}
+
+export function splitItemStack(id, count, durability = null) {
+  const item = ITEMS[id];
+  if (!item || !Number.isFinite(count) || count <= 0) return [];
+  const stacks = [];
+  let remaining = Math.floor(count);
+  while (remaining > 0) {
+    const amount = Math.min(item.maxStack, remaining);
+    stacks.push({ id, count: amount, durability: item.type === 'tool' ? durability : null });
+    remaining -= amount;
+  }
+  return stacks;
+}
+
+export const ITEM_DROP_MERGE_RADIUS = 1.75;
+
+export function mergeItemDrop(drops, id, count, durability, position, age = 0, excludedDrop = null, hasLineOfSight = null) {
+  const item = ITEMS[id];
+  const amount = Math.floor(count);
+  if (!item || !Number.isFinite(amount) || amount <= 0) return null;
+  const incomingAge = Number.isFinite(age) ? Math.max(0, age) : 0;
+  let target = null;
+  let nearest = Infinity;
+  for (const drop of drops) {
+    if (drop === excludedDrop || drop.id !== id || drop.count + amount > item.maxStack) continue;
+    if (item.type === 'tool' && drop.durability !== durability) continue;
+    const point = drop.position || drop.mesh?.position || drop;
+    const distance = Math.hypot(point.x - position.x, point.y - position.y, point.z - position.z);
+    if (distance > ITEM_DROP_MERGE_RADIUS || distance >= nearest) continue;
+    if (hasLineOfSight && !hasLineOfSight(position, point)) continue;
+    target = drop;
+    nearest = distance;
+  }
+  if (!target) return null;
+  target.count += amount;
+  const targetAge = Number.isFinite(target.age) ? Math.max(0, target.age) : incomingAge;
+  target.age = Math.min(targetAge, incomingAge);
+  return target;
+}
+
+export class Inventory {
+  constructor() {
+    this.slots = Array(36).fill(null);
+    this.cursor = null;
+    this.offhand = null;
+    this.armor = Array(4).fill(null);
+    this.selected = 0;
+    this.giveStarterKit();
+  }
+
+  giveStarterKit() {
+    this.addItem('wooden_pickaxe', 1);
+    this.addItem('planks', 16);
+    this.addItem('torch', 8);
+  }
+
+  addItem(id, count = 1, durability = ITEMS[id]?.durability || null) {
+    const item = ITEMS[id];
+    if (!item) return count;
+    let remaining = count;
+    for (const stack of this.slots) {
+      if (!remaining) break;
+      if (stack?.id !== id || stack.count >= item.maxStack) continue;
+      const transfer = Math.min(item.maxStack - stack.count, remaining);
+      stack.count += transfer;
+      remaining -= transfer;
+    }
+    for (let index = 0; index < this.slots.length && remaining; index++) {
+      if (this.slots[index]) continue;
+      const transfer = Math.min(item.maxStack, remaining);
+      this.slots[index] = { id, count: transfer, durability: item.type === 'tool' ? durability : null };
+      remaining -= transfer;
+    }
+    return remaining;
+  }
+
+  countItem(id) {
+    return this.slots.reduce((total, stack) => total + (stack?.id === id ? stack.count : 0), (this.offhand?.id === id ? this.offhand.count : 0));
+  }
+
+  removeItem(id, count = 1) {
+    let remaining = count;
+    for (let index = this.slots.length - 1; index >= 0 && remaining; index--) {
+      const stack = this.slots[index];
+      if (stack?.id !== id) continue;
+      const removed = Math.min(stack.count, remaining);
+      stack.count -= removed;
+      remaining -= removed;
+      if (stack.count <= 0) this.slots[index] = null;
+    }
+    if (remaining && this.offhand?.id === id) {
+      const removed = Math.min(this.offhand.count, remaining);
+      this.offhand.count -= removed;
+      remaining -= removed;
+      if (this.offhand.count <= 0) this.offhand = null;
+    }
+    return remaining;
+  }
+
+  clearForRespawn() {
+    this.slots.fill(null);
+    this.offhand = null;
+    this.armor.fill(null);
+    this.cursor = null;
+    this.selected = 0;
+  }
+
+  armorDefense() {
+    return this.armor.reduce((total, stack) => total + (stack ? ITEMS[stack.id]?.armor || 0 : 0), 0);
+  }
+
+  damageArmor() {
+    this.armor.forEach((stack, index) => {
+      if (!stack || !ITEMS[stack.id]?.durability) return;
+      stack.durability = Math.max(0, (stack.durability ?? ITEMS[stack.id].durability) - 1);
+      if (stack.durability === 0) this.armor[index] = null;
+    });
+  }
+
+  consumeSelected() {
+    const stack = this.slots[this.selected];
+    if (!stack) return false;
+    stack.count--;
+    if (stack.count <= 0) this.slots[this.selected] = null;
+    return true;
+  }
+
+  canAddItem(id, count = 1) {
+    const item = ITEMS[id];
+    if (!item || !Number.isInteger(count) || count <= 0) return false;
+    let space = 0;
+    for (const stack of this.slots) {
+      if (!stack) space += item.maxStack;
+      else if (stack.id === id) space += item.maxStack - stack.count;
+      if (space >= count) return true;
+    }
+    return false;
+  }
+
+  canExchangeItems(inputId, inputCount, outputId, outputCount) {
+    if (!ITEMS[inputId] || !ITEMS[outputId] || !Number.isInteger(inputCount) || !Number.isInteger(outputCount) || inputCount <= 0 || outputCount <= 0) return false;
+    if (this.countItem(inputId) < inputCount) return false;
+    const projected = new Inventory();
+    projected.slots = this.slots.map((stack) => stack ? { ...stack } : null);
+    projected.offhand = this.offhand ? { ...this.offhand } : null;
+    projected.removeItem(inputId, inputCount);
+    return projected.canAddItem(outputId, outputCount);
+  }
+
+  exchangeItems(inputId, inputCount, outputId, outputCount) {
+    if (!this.canExchangeItems(inputId, inputCount, outputId, outputCount)) return false;
+    const original = this.slots;
+    this.slots = original.map((stack) => stack ? { ...stack } : null);
+    this.removeItem(inputId, inputCount);
+    const remainder = this.addItem(outputId, outputCount);
+    if (remainder) {
+      this.slots = original;
+      return false;
+    }
+    return true;
+  }
+
+  heldItem() {
+    const stack = this.slots[this.selected];
+    return stack ? ITEMS[stack.id] : null;
+  }
+
+  offhandItem() {
+    return this.offhand ? ITEMS[this.offhand.id] : null;
+  }
+
+  sort() {
+    const stacks = this.slots.filter(Boolean);
+    const merged = [];
+    for (const stack of stacks) {
+      const existing = merged.find((entry) => entry.id === stack.id && entry.count < ITEMS[entry.id].maxStack);
+      if (existing) {
+        const transfer = Math.min(ITEMS[entry.id].maxStack - existing.count, stack.count);
+        existing.count += transfer;
+        stack.count -= transfer;
+        if (stack.count) merged.push(stack);
+      } else merged.push(stack);
+    }
+    merged.sort((a, b) => ITEMS[a.id].name.localeCompare(ITEMS[b.id].name, 'zh-CN'));
+    this.slots = [...merged, ...Array(36 - merged.length).fill(null)];
+  }
+
+  toJSON() {
+    return { slots: this.slots, offhand: this.offhand, armor: this.armor, selected: this.selected };
+  }
+
+  fromJSON(data) {
+    if (!Array.isArray(data.slots)) return;
+    this.slots = Array.from({ length: 36 }, (_, index) => {
+      const stack = data.slots[index];
+      if (!stack || !ITEMS[stack.id] || !Number.isFinite(stack.count) || stack.count <= 0) return null;
+      return { id: stack.id, count: Math.min(stack.count, ITEMS[stack.id].maxStack), durability: stack.durability ?? ITEMS[stack.id].durability ?? null };
+    });
+    const offhand = data.offhand;
+    this.offhand = offhand && ITEMS[offhand.id] && Number.isFinite(offhand.count) && offhand.count > 0
+      ? { id: offhand.id, count: Math.min(offhand.count, ITEMS[offhand.id].maxStack), durability: offhand.durability ?? ITEMS[offhand.id].durability ?? null }
+      : null;
+    this.armor = Array.from({ length: 4 }, (_, slot) => {
+      const stack = Array.isArray(data.armor) ? data.armor[slot] : null;
+      if (!stack || ITEMS[stack.id]?.type !== 'armor' || ITEMS[stack.id].armorSlot !== slot || !Number.isFinite(stack.count) || stack.count !== 1) return null;
+      return { id: stack.id, count: 1, durability: clampNumber(stack.durability, ITEMS[stack.id].durability) };
+    });
+    this.selected = Math.max(0, Math.min(8, data.selected || 0));
+    this.cursor = null;
+  }
+}
+
+function clampNumber(value, fallback) {
+  return Number.isFinite(value) ? Math.max(0, Math.min(fallback, value)) : fallback;
+}
+
+export function createFurnaceState() {
+  return { slots: [null, null, null], burn: 0, burnMax: 0, progress: 0, inputId: null };
+}
+
+export function tickFurnace(state, delta) {
+  if (!Number.isFinite(delta) || delta <= 0) return;
+  const [input, fuel, output] = state.slots;
+  const inputId = input?.id || null;
+  if (state.inputId !== inputId) {
+    state.inputId = inputId;
+    state.progress = 0;
+  }
+  const recipe = input ? SMELTING[input.id] : null;
+  const outputItem = recipe ? ITEMS[recipe.result] : null;
+  const canOutput = recipe && outputItem && (!output || (output.id === recipe.result && output.count < outputItem.maxStack));
+  state.burn = Math.max(0, state.burn - delta);
+  if (canOutput && state.burn <= 0 && fuel && ITEMS[fuel.id]?.fuel) {
+    state.burnMax = ITEMS[fuel.id].fuel;
+    state.burn = state.burnMax;
+    fuel.count--;
+    if (fuel.count <= 0) state.slots[1] = null;
+  }
+  if (canOutput && state.burn > 0) {
+    state.progress += delta;
+    if (state.progress >= recipe.time) {
+      if (state.slots[2]) state.slots[2].count++;
+      else state.slots[2] = { id: recipe.result, count: 1, durability: ITEMS[recipe.result].durability || null };
+      input.count--;
+      if (input.count <= 0) state.slots[0] = null;
+      state.progress = 0;
+      return recipe.result;
+    }
+  } else {
+    state.progress = Math.max(0, state.progress - delta * 0.5);
+  }
+}
+
+const iconCache = new Map();
+
+function polygon(ctx, points, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(points[0][0], points[0][1]);
+  points.slice(1).forEach(([x, y]) => ctx.lineTo(x, y));
+  ctx.closePath();
+  ctx.fill();
+}
+
+function shadeColor(hex, amount) {
+  const color = new ColorLite(hex);
+  return `rgb(${color.map((channel) => Math.max(0, Math.min(255, channel + amount))).join(',')})`;
+}
+
+class ColorLite {
+  constructor(hex) {
+    const value = parseInt(hex.replace('#', ''), 16);
+    this.channels = [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+  }
+  map(callback) { return this.channels.map(callback); }
+}
+
+export function getItemIcon(id) {
+  if (iconCache.has(id)) return iconCache.get(id);
+  const item = ITEMS[id];
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  if (!item) return '';
+
+  if (item.type === 'block' && id !== 'torch') {
+    const base = item.color;
+    polygon(ctx, [[32, 7], [55, 19], [32, 32], [9, 19]], shadeColor(base, 22));
+    polygon(ctx, [[9, 19], [32, 32], [32, 57], [9, 44]], shadeColor(base, -28));
+    polygon(ctx, [[32, 32], [55, 19], [55, 44], [32, 57]], shadeColor(base, -8));
+    ctx.globalAlpha = 0.28;
+    for (let i = 0; i < 28; i++) {
+      const x = 12 + (i * 13) % 40;
+      const y = 23 + (i * 17) % 27;
+      ctx.fillStyle = i % 2 ? '#fff' : '#000';
+      ctx.fillRect(x, y, 3, 2);
+    }
+    ctx.globalAlpha = 1;
+    if (id === 'grass') {
+      polygon(ctx, [[9, 19], [32, 32], [55, 19], [32, 7]], '#6b9b45');
+      polygon(ctx, [[9, 19], [32, 32], [32, 38], [9, 25]], '#6b9b45');
+      polygon(ctx, [[32, 32], [55, 19], [55, 25], [32, 38]], '#547e37');
+    } else if (id === 'log') {
+      ctx.strokeStyle = '#6c492e';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(22, 14, 20, 12);
+      ctx.strokeRect(27, 10, 10, 20);
+    } else if (id === 'crafting_table') {
+      ctx.strokeStyle = '#5b402a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(32, 7); ctx.lineTo(32, 32);
+      ctx.moveTo(9, 19); ctx.lineTo(55, 19);
+      ctx.stroke();
+    } else if (id === 'furnace') {
+      ctx.fillStyle = '#252b2c';
+      ctx.fillRect(38, 33, 13, 12);
+      ctx.fillStyle = '#d58a42';
+      ctx.fillRect(41, 40, 7, 3);
+    } else if (['coal_ore', 'iron_ore', 'diamond_ore', 'emerald_ore'].includes(id)) {
+      ctx.fillStyle = id === 'coal_ore' ? '#25292b' : id === 'iron_ore' ? '#c69b7d' : id === 'emerald_ore' ? '#35d071' : '#53d8d0';
+      [[16, 30], [25, 39], [42, 29], [46, 39]].forEach(([x, y]) => ctx.fillRect(x, y, 5, 5));
+    } else if (id === 'glass') {
+      ctx.strokeStyle = '#dffbff';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(14, 24, 9, 20);
+    }
+  } else if (id === 'torch') {
+    ctx.fillStyle = '#795234';
+    ctx.fillRect(27, 22, 10, 34);
+    ctx.fillStyle = '#ad7d48';
+    ctx.fillRect(29, 22, 3, 34);
+    ctx.fillStyle = '#ef8e35';
+    ctx.fillRect(21, 12, 22, 14);
+    ctx.fillStyle = '#ffd25b';
+    ctx.fillRect(26, 8, 12, 15);
+    ctx.fillStyle = '#fff1ad';
+    ctx.fillRect(29, 6, 6, 10);
+  } else if (id === 'bucket' || id === 'water_bucket') {
+    ctx.fillStyle = '#68777d';
+    ctx.fillRect(17, 19, 30, 5);
+    ctx.fillRect(17, 24, 5, 25);
+    ctx.fillRect(42, 24, 5, 25);
+    ctx.fillRect(22, 47, 20, 5);
+    ctx.fillStyle = id === 'water_bucket' ? '#4b94ce' : '#aeb8bc';
+    ctx.fillRect(22, 24, 20, 23);
+    ctx.fillStyle = '#d9e5e8';
+    ctx.fillRect(24, 25, 4, 19);
+  } else if (item.type === 'tool') {
+    const handle = '#85623e';
+    const head = item.color;
+    ctx.fillStyle = handle;
+    ctx.fillRect(28, 22, 8, 34);
+    ctx.fillStyle = '#b18a58';
+    ctx.fillRect(29, 24, 3, 31);
+    if (item.tool === 'bow') {
+      ctx.strokeStyle = '#76502f';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(34, 31, 22, -Math.PI / 2, Math.PI / 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#d8d6ca';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(34, 9); ctx.lineTo(34, 53); ctx.stroke();
+      ctx.fillStyle = '#bda77d';
+      ctx.fillRect(22, 48, 25, 4);
+    } else if (item.tool === 'shield') {
+      polygon(ctx, [[18, 12], [46, 12], [48, 38], [32, 54], [16, 38]], '#9a7046');
+      polygon(ctx, [[23, 18], [41, 18], [42, 35], [32, 46], [22, 35]], '#b7c3c5');
+      ctx.fillStyle = '#6f4d2e';
+      ctx.fillRect(30, 20, 4, 23);
+    } else if (item.tool === 'pickaxe') {
+      ctx.fillStyle = head;
+      ctx.fillRect(12, 14, 40, 8);
+      ctx.fillRect(8, 20, 10, 8);
+      ctx.fillRect(46, 20, 10, 8);
+      ctx.fillStyle = shadeColor(head, 25);
+      ctx.fillRect(15, 14, 31, 3);
+    } else if (item.tool === 'axe') {
+      ctx.fillStyle = head;
+      ctx.fillRect(16, 10, 27, 26);
+      ctx.fillRect(10, 15, 12, 15);
+      ctx.fillStyle = shadeColor(head, 28);
+      ctx.fillRect(18, 11, 8, 22);
+    } else if (item.tool === 'hoe') {
+      ctx.fillStyle = head;
+      ctx.fillRect(12, 12, 34, 7);
+      ctx.fillRect(16, 18, 7, 9);
+      ctx.fillStyle = shadeColor(head, 28);
+      ctx.fillRect(14, 12, 29, 3);
+    } else {
+      ctx.fillStyle = head;
+      ctx.fillRect(20, 10, 24, 22);
+      ctx.fillRect(16, 14, 32, 12);
+      ctx.fillStyle = shadeColor(head, 25);
+      ctx.fillRect(23, 11, 15, 5);
+    }
+  } else if (id === 'stick') {
+    ctx.fillStyle = '#88613b';
+    ctx.fillRect(23, 12, 8, 43);
+    ctx.fillStyle = '#bd935c';
+    ctx.fillRect(25, 12, 3, 43);
+  } else if (id === 'coal' || id === 'charcoal') {
+    polygon(ctx, [[17, 20], [33, 9], [50, 21], [47, 43], [30, 55], [13, 42]], item.color);
+    ctx.fillStyle = shadeColor(item.color, 24);
+    ctx.fillRect(22, 20, 12, 5);
+    ctx.fillRect(18, 33, 8, 4);
+  } else if (id === 'iron_ingot') {
+    polygon(ctx, [[13, 25], [43, 15], [53, 27], [23, 39]], '#e1e7e8');
+    polygon(ctx, [[13, 25], [23, 39], [23, 49], [13, 36]], '#929fa2');
+    polygon(ctx, [[23, 39], [53, 27], [53, 37], [23, 49]], '#b7c3c5');
+  } else if (id === 'diamond') {
+    polygon(ctx, [[18, 23], [32, 10], [47, 23], [32, 52]], '#51cfc8');
+    polygon(ctx, [[18, 23], [32, 34], [32, 52]], '#2e9c9a');
+    polygon(ctx, [[32, 10], [47, 23], [32, 34]], '#a0f3e8');
+  } else if (id === 'emerald') {
+    polygon(ctx, [[18, 24], [32, 10], [47, 24], [32, 53]], '#3dda79');
+    polygon(ctx, [[18, 24], [32, 34], [32, 53]], '#159a52');
+    polygon(ctx, [[32, 10], [47, 24], [32, 34]], '#a1f5bd');
+  } else if (item.type === 'food') {
+    if (id === 'rotten_flesh') {
+      polygon(ctx, [[15, 27], [27, 13], [44, 17], [52, 34], [40, 51], [21, 48]], '#754839');
+      polygon(ctx, [[19, 28], [29, 19], [42, 25], [36, 42], [23, 41]], '#a66c55');
+      ctx.fillStyle = '#d29a78';
+      ctx.fillRect(27, 26, 5, 4);
+      ctx.fillRect(39, 35, 4, 5);
+    } else {
+      polygon(ctx, [[12, 39], [22, 20], [43, 17], [54, 34], [42, 50], [20, 48]], '#b98243');
+      polygon(ctx, [[16, 38], [25, 24], [42, 23], [49, 35], [40, 44], [22, 43]], '#dfad61');
+      ctx.strokeStyle = '#f3cf87';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(27, 26); ctx.lineTo(36, 39);
+      ctx.moveTo(36, 25); ctx.lineTo(28, 39);
+      ctx.stroke();
+    }
+  } else if (item.type === 'armor') {
+    if (item.armorSlot === 0) {
+      polygon(ctx, [[17, 20], [27, 13], [40, 13], [49, 22], [47, 43], [18, 43]], '#aebcc0');
+      ctx.fillStyle = '#394346';
+      ctx.fillRect(23, 25, 20, 9);
+      ctx.fillStyle = '#dce4e5';
+      ctx.fillRect(20, 17, 26, 5);
+    } else {
+      polygon(ctx, [[19, 15], [29, 11], [38, 11], [48, 17], [54, 28], [45, 34], [42, 25], [23, 25], [20, 34], [11, 28]], '#aebcc0');
+      ctx.fillStyle = item.armorSlot === 1 ? '#d8e0e1' : '#c5d0d2';
+      ctx.fillRect(23, 17, 20, item.armorSlot === 1 ? 31 : 18);
+      ctx.fillStyle = '#7f9095';
+      ctx.fillRect(28, 22, 10, 4);
+      if (item.armorSlot === 1) ctx.fillRect(25, 43, 6, 10), ctx.fillRect(36, 43, 6, 10);
+    }
+  } else if (id === 'wheat') {
+    ctx.fillStyle = '#a88737';
+    ctx.fillRect(31, 18, 3, 39);
+    for (let i = 0; i < 5; i++) {
+      const y = 12 + i * 8;
+      polygon(ctx, [[31, y + 7], [20, y], [21, y + 6]], '#dfc35a');
+      polygon(ctx, [[34, y + 7], [46, y], [44, y + 6]], '#c7a944');
+    }
+    ctx.fillStyle = '#edcf65';
+    ctx.fillRect(30, 7, 5, 10);
+  } else if (id === 'wheat_seeds') {
+    ctx.fillStyle = '#73863b';
+    ctx.fillRect(20, 20, 24, 28);
+    ctx.fillStyle = '#a8b85b';
+    ctx.fillRect(24, 16, 16, 32);
+    ctx.fillStyle = '#d4d98a';
+    ctx.fillRect(28, 20, 5, 20);
+    ctx.fillRect(22, 28, 20, 4);
+  }
+  const url = canvas.toDataURL('image/png');
+  iconCache.set(id, url);
+  return url;
+}

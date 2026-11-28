@@ -1,0 +1,3604 @@
+import './style.css';
+import * as THREE from 'three';
+import { VoxelWorld, BLOCK, BLOCKS, WORLD_HEIGHT, TERRAIN_OFFSET, CHUNK_SIZE, VIEW_DISTANCE } from './world.js';
+import { ITEMS, RECIPES, SMELTING, Inventory, matchRecipe, recipeRequirements, canFitRecipe, createFurnaceState, tickFurnace, getItemIcon, splitItemStack, mergeItemDrop } from './items.js';
+import { VILLAGER_PROFESSIONS, VILLAGER_OFFERS, TRADE_LEVEL_NAMES, TRADE_LEVEL_XP, getVillagerOffers, getTradeStatus, executeVillagerTrade, getWarehouseIronPickaxeOrder, getWarehouseIronPickaxeOrderStatus, executeWarehouseIronPickaxeOrder } from './trading.js';
+import { createSurvivalState, damageSurvival, healSurvival, eatFood, fallDamage, tickSurvival, MAX_HEALTH, MAX_HUNGER, MAX_OXYGEN } from './survival.js';
+import { MonsterManager, MONSTER } from './monsters.js';
+import { SheepManager, SHEEP } from './animals.js';
+import { ArrowManager } from './projectiles.js';
+import { VILLAGE_QUEST, REBUILD_QUEST_ID, QUEST_DEFINITIONS, REBUILD_OPTIONS, getActiveQuest, getVillageMineEntrance, getVillageQuestVillage, getVillageQuestStatus, getVillageQuestObjective, acceptVillageQuest, completeVillageQuest, advanceVillageQuest, useExistingIronIngot, chooseVillageRebuild, addQuestLog } from './quest.js';
+import { loadWorldLibrary, getWorldSave, saveWorld, createWorldSlot, deleteWorldSlot, setLastPlayedWorld, WorldSaveConflictError, WorldSaveDeletedError } from './saves.js';
+
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => [...document.querySelectorAll(selector)];
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smoothstep = (min, max, value) => {
+  const t = clamp((value - min) / (max - min), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+const CREATIVE_BLOCKS = Object.values(ITEMS).filter((item) => item.type === 'block');
+const CREATIVE_TOOLS = Object.values(ITEMS).filter((item) => item.type === 'tool');
+const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'wool', 'oak_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
+const CREATIVE_EQUIPMENT = ['wooden_sword', 'stone_sword', 'iron_sword', 'bow', 'shield', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'].map((id) => ITEMS[id]);
+const renderCreativeCards = (items) => items.map((item) => `<button class="recipe-card creative-card ${state.selectedCreativeItem === item.id ? 'active' : ''}" data-creative="${item.id}"><img src="${getItemIcon(item.id)}" alt=""><div><strong>${item.name}</strong><small>无限${item.type === 'tool' ? '工具' : '材料'}</small></div><span>+${Math.min(64, item.maxStack)}</span></button>`).join('');
+
+const ui = {
+  canvas: $('#game-canvas'),
+  pointerLockRetry: $('#pointer-lock-retry-btn'),
+  loading: $('#loading-screen'),
+  loadingText: $('#loading-text'),
+  start: $('#start-screen'),
+  pause: $('#pause-screen'),
+  hud: $('#hud'),
+  death: $('#death-screen'),
+  armorGrid: $('#armor-grid'),
+  inventory: $('#inventory-screen'),
+  trade: $('#trade-screen'),
+  tradeInventory: $('#trade-inventory'),
+  tradeOffers: $('#trade-offers'),
+  help: $('#help-screen'),
+  temporaryExit: $('#temporary-exit-screen'),
+  saveConflict: $('#save-conflict-screen'),
+  saveFailure: $('#save-failure-screen'),
+  seedInput: $('#seed-input'),
+  worldList: $('#world-list'),
+  worldCount: $('#world-count'),
+  hotbar: $('#hotbar'),
+  inventoryGrid: $('#inventory-grid'),
+  craftGrid: $('#craft-grid'),
+  craftOutput: $('#craft-output'),
+  recipeList: $('#recipe-list'),
+  recipeBook: $('#recipe-book'),
+  tooltip: $('#tooltip'),
+  importFile: $('#import-file'),
+};
+
+const DAY_LENGTH_SECONDS = 1800;
+
+const state = {
+  world: null,
+  inventory: new Inventory(),
+  survival: createSurvivalState(),
+  deathLocation: null,
+  navigation: { death: true, bed: true },
+  seedLabel: '',
+  seedNumber: 0,
+  activeWorldId: null,
+  temporaryWorld: false,
+  saveRevision: 0,
+  saveConflictNotified: false,
+  lastSaveError: null,
+  saveQueue: Promise.resolve(),
+  savePending: false,
+  mode: 'survival',
+  newWorldMode: 'survival',
+  gameStarted: false,
+  paused: false,
+  modal: null,
+  selectedRecipe: 'planks',
+  selectedCreativeItem: 'grass',
+  craftSize: 2,
+  craftSlots: Array(9).fill(null),
+  furnaces: new Map(),
+  activeFurnaceKey: null,
+  activeFurnace: null,
+  chests: new Map(),
+  activeChestKey: null,
+  respawn: null,
+  activeTraderKey: null,
+  timeOfDay: 0.34,
+  day: 1,
+  saveDirty: false,
+  autoSaveTimer: 0,
+  audioEnabled: true,
+  target: null,
+  mining: false,
+  bowCharging: false,
+  bowCharge: 0,
+  shieldBlocking: false,
+  mineProgress: 0,
+  mineTargetKey: '',
+  jumpQueued: false,
+  changingWorld: false,
+  worldSwitchPending: false,
+  worldSession: 0,
+  pointerLockFailed: false,
+  ironPickupNoticeAt: -Infinity,
+  dragSource: null,
+  dragSnapshot: null,
+};
+
+const player = {
+  position: new THREE.Vector3(),
+  velocityY: 0,
+  grounded: false,
+  peakY: -Infinity,
+  wasGrounded: false,
+  climbing: false,
+  attackTimer: 0,
+  yaw: 0,
+  pitch: -0.12,
+  bobPhase: 0,
+  moving: false,
+};
+
+const keys = new Set();
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(74, innerWidth / innerHeight, 0.08, 150);
+camera.rotation.order = 'YXZ';
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.08;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+ui.canvas.appendChild(renderer.domElement);
+
+const clock = new THREE.Clock();
+let pointerLockAcquiredAt = 0;
+const raycasterDirection = new THREE.Vector3();
+const dropPathDirection = new THREE.Vector3();
+const particleGeometry = new THREE.BoxGeometry(0.085, 0.085, 0.085);
+const particles = [];
+const itemDrops = [];
+const dropGeometry = new THREE.BoxGeometry(0.3, 0.3, 0.3);
+const dropMaterials = new Map();
+const dropIconTextures = new Map();
+let audioContext = null;
+let noiseBuffer = null;
+let hudTimer = 0;
+let furnaceUiTimer = 0;
+let torchTimer = 0;
+let menuTime = 0;
+
+const hemisphere = new THREE.HemisphereLight(0xc9e4f4, 0x5d5039, 1.7);
+scene.add(hemisphere);
+const sunlight = new THREE.DirectionalLight(0xffe2ad, 2.7);
+sunlight.castShadow = true;
+sunlight.shadow.mapSize.set(2048, 2048);
+sunlight.shadow.camera.left = -28;
+sunlight.shadow.camera.right = 28;
+sunlight.shadow.camera.top = 28;
+sunlight.shadow.camera.bottom = -28;
+sunlight.shadow.camera.near = 1;
+sunlight.shadow.camera.far = 110;
+sunlight.shadow.bias = -0.00035;
+sunlight.shadow.normalBias = 0.035;
+scene.add(sunlight);
+scene.add(sunlight.target);
+
+const skyMaterial = new THREE.ShaderMaterial({
+  side: THREE.BackSide,
+  depthWrite: false,
+  uniforms: {
+    topColor: { value: new THREE.Color('#68b3e2') },
+    bottomColor: { value: new THREE.Color('#dcecf0') },
+    offset: { value: 18 },
+    exponent: { value: 0.72 },
+  },
+  vertexShader: `
+    varying vec3 vWorldPosition;
+    void main() {
+      vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+      vWorldPosition = worldPosition.xyz;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform vec3 topColor;
+    uniform vec3 bottomColor;
+    uniform float offset;
+    uniform float exponent;
+    varying vec3 vWorldPosition;
+    void main() {
+      float h = normalize(vWorldPosition + vec3(0.0, offset, 0.0)).y;
+      gl_FragColor = vec4(mix(bottomColor, topColor, pow(max(h, 0.0), exponent)), 1.0);
+    }
+  `,
+});
+const sky = new THREE.Mesh(new THREE.SphereGeometry(120, 24, 16), skyMaterial);
+sky.renderOrder = -10;
+scene.add(sky);
+scene.fog = new THREE.Fog('#c7dfe4', 28, (VIEW_DISTANCE + 0.5) * CHUNK_SIZE);
+
+const sunMesh = new THREE.Mesh(new THREE.SphereGeometry(4.2, 20, 16), new THREE.MeshBasicMaterial({ color: '#ffe2a0', fog: false }));
+const moonMesh = new THREE.Mesh(new THREE.SphereGeometry(3.2, 20, 16), new THREE.MeshBasicMaterial({ color: '#dbe8f3', fog: false }));
+scene.add(sunMesh, moonMesh);
+
+const starPositions = [];
+for (let i = 0; i < 850; i++) {
+  const theta = Math.random() * Math.PI * 2;
+  const y = 0.12 + Math.random() * 0.88;
+  const radius = Math.sqrt(1 - y * y);
+  starPositions.push(Math.cos(theta) * radius * 102, y * 102, Math.sin(theta) * radius * 102);
+}
+const starGeometry = new THREE.BufferGeometry();
+starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starPositions, 3));
+const starMaterial = new THREE.PointsMaterial({ color: '#e5efff', size: 0.34, transparent: true, opacity: 0, depthWrite: false, fog: false });
+const stars = new THREE.Points(starGeometry, starMaterial);
+scene.add(stars);
+
+const cloudGroup = new THREE.Group();
+const cloudMaterial = new THREE.MeshLambertMaterial({ color: '#ffffff', transparent: true, opacity: 0.72, depthWrite: false });
+const cloudGeometry = new THREE.BoxGeometry(1, 1, 1);
+for (let i = 0; i < 22; i++) {
+  const cloud = new THREE.Group();
+  const pieces = 3 + Math.floor(Math.random() * 4);
+  for (let j = 0; j < pieces; j++) {
+    const mesh = new THREE.Mesh(cloudGeometry, cloudMaterial);
+    mesh.position.set(j * 3.1, Math.random() * 1.2, (Math.random() - 0.5) * 3);
+    mesh.scale.set(4 + Math.random() * 4, 1.1 + Math.random() * 1.4, 3 + Math.random() * 3);
+    cloud.add(mesh);
+  }
+  cloud.position.set((Math.random() - 0.5) * 150, TERRAIN_OFFSET + 31 + Math.random() * 12, (Math.random() - 0.5) * 130);
+  cloud.userData.speed = 0.22 + Math.random() * 0.18;
+  cloudGroup.add(cloud);
+}
+scene.add(cloudGroup);
+
+const selectionBox = new THREE.LineSegments(
+  new THREE.EdgesGeometry(new THREE.BoxGeometry(1.006, 1.006, 1.006)),
+  new THREE.LineBasicMaterial({ color: '#f2edcf', transparent: true, opacity: 0.85, depthTest: false }),
+);
+selectionBox.renderOrder = 20;
+selectionBox.visible = false;
+scene.add(selectionBox);
+
+const crackTextures = Array.from({ length: 9 }, (_, stage) => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  ctx.strokeStyle = 'rgba(15,18,15,.88)';
+  ctx.lineWidth = 2.2;
+  const branches = 2 + stage * 2;
+  for (let i = 0; i < branches; i++) {
+    const angle = (i / branches) * Math.PI * 2 + stage * 0.47;
+    const length = 9 + stage * 2.7;
+    ctx.beginPath();
+    ctx.moveTo(32, 32);
+    ctx.lineTo(32 + Math.cos(angle) * length * 0.55, 32 + Math.sin(angle) * length * 0.55);
+    ctx.lineTo(32 + Math.cos(angle + 0.28) * length, 32 + Math.sin(angle + 0.28) * length);
+    ctx.stroke();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+  return texture;
+});
+const crackMaterial = new THREE.MeshBasicMaterial({ map: crackTextures[0], transparent: true, opacity: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+const crackMesh = new THREE.Mesh(new THREE.BoxGeometry(1.009, 1.009, 1.009), crackMaterial);
+crackMesh.visible = false;
+crackMesh.renderOrder = 15;
+scene.add(crackMesh);
+
+const torchLights = Array.from({ length: 6 }, () => {
+  const light = new THREE.PointLight('#ffb454', 0, 18, 1.35);
+  scene.add(light);
+  return light;
+});
+const offhandView = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false, depthWrite: false }));
+offhandView.position.set(0.56, -0.43, -0.78);
+offhandView.scale.set(0.38, 0.38, 0.38);
+offhandView.visible = false;
+offhandView.renderOrder = 999;
+camera.add(offhandView);
+scene.add(camera);
+const monsterManager = new MonsterManager(scene, { onDeath: dropMonsterLoot });
+const sheepManager = new SheepManager(scene, { onDeath: dropSheepLoot });
+const arrowManager = new ArrowManager(scene, {
+  onRecover: (arrow) => spawnItemDrop('arrow', 1, arrow.position.x, arrow.position.y, arrow.position.z),
+  onPlayerHit: (damage, source) => hurtPlayer(damage, '骸骨弓手的箭', source),
+  onEntityHit: (type, entity) => {
+    if (type === 'monster' && entity.ranged) toast('骸骨弓手被箭命中');
+  },
+});
+const offhandTextureCache = new Map();
+
+function seedHash(value) {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function randomSeed() {
+  return String(Math.floor(100000 + Math.random() * 899999999));
+}
+
+function toast(message, type = 'info') {
+  const element = document.createElement('div');
+  element.className = `toast ${type}`;
+  const text = document.createElement('span');
+  text.textContent = message;
+  element.appendChild(text);
+  $('#toast-stack').appendChild(element);
+  setTimeout(() => {
+    element.classList.add('out');
+    setTimeout(() => element.remove(), 320);
+  }, 3000);
+}
+
+function ensureAudio() {
+  if (!state.audioEnabled) return;
+  if (!audioContext) {
+    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    const length = Math.floor(audioContext.sampleRate * 0.16);
+    noiseBuffer = audioContext.createBuffer(1, length, audioContext.sampleRate);
+    const channel = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < length; i++) channel[i] = (Math.random() * 2 - 1) * (1 - i / length);
+  }
+  if (audioContext.state === 'suspended') audioContext.resume();
+}
+
+function playSound(kind) {
+  if (!state.audioEnabled) return;
+  ensureAudio();
+  if (!audioContext) return;
+  const now = audioContext.currentTime;
+  if (kind === 'dig' || kind === 'break') {
+    const source = audioContext.createBufferSource();
+    source.buffer = noiseBuffer;
+    const filter = audioContext.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = kind === 'break' ? 720 : 1250;
+    const gain = audioContext.createGain();
+    gain.gain.setValueAtTime(kind === 'break' ? 0.1 : 0.045, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    source.connect(filter).connect(gain).connect(audioContext.destination);
+    source.start(now);
+    source.stop(now + 0.15);
+    return;
+  }
+  const oscillator = audioContext.createOscillator();
+  const gain = audioContext.createGain();
+  oscillator.type = kind === 'place' ? 'triangle' : 'sine';
+  const frequency = kind === 'place' ? 190 : kind === 'pickup' ? 660 : 420;
+  oscillator.frequency.setValueAtTime(frequency, now);
+  oscillator.frequency.exponentialRampToValueAtTime(frequency * (kind === 'place' ? 0.62 : 1.35), now + 0.09);
+  gain.gain.setValueAtTime(0.045, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+  oscillator.connect(gain).connect(audioContext.destination);
+  oscillator.start(now);
+  oscillator.stop(now + 0.12);
+}
+
+function toggleSound() {
+  state.audioEnabled = !state.audioEnabled;
+  $('#sound-btn').textContent = state.audioEnabled ? '♪' : '×';
+  $('#sound-btn').style.opacity = state.audioEnabled ? '1' : '.55';
+  $('#pause-settings-btn').textContent = `声音：${state.audioEnabled ? '开' : '关'}`;
+  if (state.audioEnabled) { ensureAudio(); playSound('click'); }
+}
+
+function destroyWorld() {
+  if (!state.world) return;
+  const world = state.world;
+  world.group.traverse((object) => {
+    if (object.geometry) object.geometry.dispose();
+    if (object.material && object.material !== world.opaqueMaterial && object.material !== world.transparentMaterial) object.material.dispose();
+  });
+  world.opaqueMaterial.dispose();
+  world.transparentMaterial.dispose();
+  world.atlas.dispose();
+  scene.remove(world.group);
+  state.world = null;
+}
+
+function sanitizeStack(stack) {
+  if (!stack || !ITEMS[stack.id] || !Number.isFinite(stack.count) || stack.count <= 0) return null;
+  return { id: stack.id, count: Math.min(stack.count, ITEMS[stack.id].maxStack), durability: stack.durability ?? ITEMS[stack.id].durability ?? null };
+}
+
+function sanitizeFurnaceState(data) {
+  const furnace = createFurnaceState();
+  if (Array.isArray(data?.slots)) furnace.slots = Array.from({ length: 3 }, (_, index) => sanitizeStack(data.slots[index]));
+  furnace.burn = Math.max(0, Number(data?.burn) || 0);
+  furnace.burnMax = Math.max(0, Number(data?.burnMax) || 0);
+  furnace.progress = Math.max(0, Number(data?.progress) || 0);
+  furnace.inputId = typeof data?.inputId === 'string' ? data.inputId : furnace.slots[0]?.id || null;
+  return furnace;
+}
+
+function sanitizeChestState(data) {
+  return Array.from({ length: 27 }, (_, index) => sanitizeStack(Array.isArray(data) ? data[index] : data?.slots?.[index]));
+}
+
+function migrateSaveHeight(save) {
+  if (!save || !Number.isInteger(save.version) || save.version >= 3) return save;
+  const shiftPosition = (position) => position && Number.isFinite(position.y)
+    ? { ...position, y: position.y + TERRAIN_OFFSET }
+    : position;
+  return {
+    ...save,
+    version: 3,
+    player: save.player ? { ...save.player, position: shiftPosition(save.player.position) } : save.player,
+    drops: Array.isArray(save.drops) ? save.drops.map((drop) => ({ ...drop, position: shiftPosition(drop.position) })) : save.drops,
+    furnaces: Array.isArray(save.furnaces) ? save.furnaces.map(([key, furnace]) => {
+      const coordinates = typeof key === 'string' ? key.split(',').map(Number) : [];
+      const migratedKey = coordinates.length === 3 && coordinates.every(Number.isInteger)
+        ? `${coordinates[0]},${coordinates[1] + TERRAIN_OFFSET},${coordinates[2]}`
+        : key;
+      return [migratedKey, furnace];
+    }) : save.furnaces,
+  };
+}
+
+function createWorld(seedLabel, mode, save = null, preview = false, worldId = null) {
+  if (save) save = migrateSaveHeight(save);
+  state.worldSession++;
+  state.changingWorld = true;
+  setPointerLockFailed(false);
+  clearItemDrops();
+  monsterManager.clear();
+  destroyWorld();
+  state.seedLabel = String(seedLabel || randomSeed()).slice(0, 24);
+  state.seedNumber = seedHash(state.seedLabel);
+  state.activeWorldId = worldId;
+  state.temporaryWorld = false;
+  state.saveQueue = Promise.resolve();
+  state.savePending = false;
+  state.saveRevision = Number.isInteger(save?.revision) && save.revision >= 0 ? save.revision : 0;
+  state.saveConflictNotified = false;
+  state.mode = mode === 'creative' ? 'creative' : 'survival';
+  state.survival = createSurvivalState(save?.survival);
+  state.survival.dead = false;
+  state.survival.health = Math.max(1, state.survival.health);
+  state.deathLocation = save?.deathLocation && [save.deathLocation.x, save.deathLocation.y, save.deathLocation.z].every(Number.isFinite)
+    ? { x: save.deathLocation.x, y: save.deathLocation.y, z: save.deathLocation.z }
+    : null;
+  state.navigation = { death: save?.navigation?.death !== false, bed: save?.navigation?.bed !== false };
+  state.day = save ? Math.max(1, Number(save.day) || 1) : 1;
+  state.world = new VoxelWorld(scene, state.seedNumber, state.day);
+  state.inventory = new Inventory();
+  state.furnaces.clear();
+  state.activeFurnace = null;
+  state.activeFurnaceKey = null;
+  state.chests.clear();
+  state.activeChestKey = null;
+  state.respawn = null;
+  state.activeTraderKey = null;
+  state.craftSlots.fill(null);
+  state.craftSize = 2;
+  state.timeOfDay = 0.34;
+  state.mineProgress = 0;
+  state.mining = false;
+  state.bowCharging = false;
+  state.bowCharge = 0;
+  state.shieldBlocking = false;
+  state.target = null;
+  state.saveDirty = false;
+  state.autoSaveTimer = 0;
+  keys.clear();
+
+  if (save) {
+    state.world.loadData(save.world);
+    state.inventory.fromJSON(save.inventory || {});
+    state.craftSize = save.craftSize === 3 || (!save.craftSize && Array.isArray(save.craftSlots) && save.craftSlots.slice(4).some(Boolean)) ? 3 : 2;
+    state.craftSlots = Array.from({ length: 9 }, (_, index) => sanitizeStack(save.craftSlots?.[index]));
+    state.inventory.cursor = sanitizeStack(save.cursor);
+    state.timeOfDay = clamp(Number.isFinite(Number(save.timeOfDay)) ? Number(save.timeOfDay) : 0.34, 0, 0.9999);
+    state.day = Math.max(1, Number(save.day) || 1);
+    if (Array.isArray(save.furnaces)) {
+      save.furnaces.forEach(([key, data]) => {
+        if (typeof key === 'string') state.furnaces.set(key, sanitizeFurnaceState(data));
+      });
+    }
+    if (Array.isArray(save.chests)) {
+      save.chests.forEach(([key, data]) => {
+        if (typeof key === 'string') state.chests.set(key, sanitizeChestState(data));
+      });
+    }
+    const respawn = save.respawn;
+    state.respawn = respawn && [respawn.x, respawn.y, respawn.z].every(Number.isFinite)
+      ? { x: respawn.x, y: respawn.y, z: respawn.z }
+      : null;
+    const position = save.player?.position;
+    if (position && [position.x, position.y, position.z].every(Number.isFinite)) {
+      player.position.set(position.x, clamp(position.y, 1, WORLD_HEIGHT - 3), position.z);
+    } else player.position.copy(state.world.getSpawn());
+    player.yaw = Number(save.player?.yaw) || 0;
+    player.pitch = clamp(Number(save.player?.pitch) || -0.12, -1.5, 1.5);
+  } else {
+    player.position.copy(state.world.getSpawn());
+    player.yaw = 0.2;
+    player.pitch = -0.12;
+  }
+  state.world.updateChunks(player.position, true);
+  sheepManager.restore(save?.animals);
+  if (state.world.ensureVillageMineOre()) state.saveDirty = true;
+  state.world.restoreVillageConstructionPreview();
+  if (Array.isArray(save?.drops)) {
+    for (const data of save.drops) {
+      const stack = sanitizeStack(data);
+      const { x, y, z } = data.position || {};
+      if (!stack || ![x, y, z].every(Number.isFinite)) continue;
+      const drop = spawnItemDrop(stack.id, stack.count, x, y, z, stack.durability, false);
+      if (!drop) continue;
+      drop.mesh.position.set(x, y, z);
+      const velocity = data.velocity || {};
+      drop.velocity.set(
+        clamp(Number(velocity.x) || 0, -20, 20),
+        clamp(Number(velocity.y) || 0, -30, 20),
+        clamp(Number(velocity.z) || 0, -20, 20)
+      );
+      drop.age = clamp(Number(data.age) || 0, 0, 300);
+      drop.delay = clamp(Number(data.delay) || 0, 0, 300);
+      drop.grounded = data.grounded === true;
+      drop.mergeOnGround = data.mergeOnGround === true;
+    }
+  }
+  player.velocityY = 0;
+  player.grounded = false;
+  player.wasGrounded = false;
+  player.peakY = -Infinity;
+  player.climbing = false;
+  player.attackTimer = 0;
+  state.gameStarted = !preview;
+  state.paused = false;
+  state.modal = null;
+  ui.death.classList.add('hidden');
+  state.changingWorld = false;
+  ui.seedInput.value = state.seedLabel;
+  $('#hud-seed').textContent = state.seedLabel;
+  $('#hud-mode').textContent = state.mode === 'creative' ? '创造' : '生存';
+  $('#pause-world-info').textContent = `种子 · ${state.seedLabel} · ${state.mode === 'creative' ? '创造模式' : '生存模式'}`;
+  refreshHotbar();
+  refreshHud();
+  updateCamera(0);
+  return state.world;
+}
+
+function isCurrentWorldSession(session, world) {
+  return state.worldSession === session && state.world === world;
+}
+
+function enterWorld() {
+  ensureAudio();
+  state.gameStarted = true;
+  state.paused = false;
+  state.modal = null;
+  ui.start.classList.add('hidden');
+  ui.pause.classList.add('hidden');
+  ui.temporaryExit.classList.add('hidden');
+  ui.saveConflict.classList.add('hidden');
+  ui.saveFailure.classList.add('hidden');
+  ui.death.classList.add('hidden');
+  ui.inventory.classList.add('hidden');
+  ui.trade.classList.add('hidden');
+  ui.help.classList.add('hidden');
+  ui.hud.classList.remove('hidden');
+  $('#control-hints').style.opacity = '1';
+  setTimeout(() => { $('#control-hints').style.opacity = '.45'; }, 12000);
+  requestPointerLock();
+  toast(state.mode === 'creative' ? '创造模式：无限资源，空格上升，Shift 下降' : '先采集木材、制作面包并搭建带门的庇护所；天黑前插火把，也可自由探索村庄');
+}
+
+function setPointerLockFailed(failed) {
+  state.pointerLockFailed = failed;
+  ui.pointerLockRetry.classList.toggle('hidden', !failed || !state.gameStarted || state.paused || Boolean(state.modal));
+}
+
+function requestPointerLock(retry = false) {
+  if (!state.gameStarted || state.paused || state.modal || (state.pointerLockFailed && !retry)) return;
+  setPointerLockFailed(false);
+  try {
+    const result = renderer.domElement.requestPointerLock();
+    if (result?.catch) result.catch(() => {
+      setPointerLockFailed(true);
+      toast('鼠标锁定失败，可点击“重试锁定鼠标”；方向键与鼠标挖放仍可使用', 'error');
+    });
+  } catch {
+    setPointerLockFailed(true);
+    toast('鼠标锁定失败，可点击“重试锁定鼠标”；方向键与鼠标挖放仍可使用', 'error');
+  }
+}
+
+function showPause() {
+  if (!state.gameStarted || state.modal || state.paused) return;
+  state.paused = true;
+  state.mining = false;
+  keys.clear();
+  ui.pointerLockRetry.classList.add('hidden');
+  ui.pause.classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+
+function resumeGame() {
+  state.paused = false;
+  ui.pause.classList.add('hidden');
+  setPointerLockFailed(state.pointerLockFailed);
+  requestPointerLock();
+}
+
+function finishBackToMenu() {
+  state.gameStarted = false;
+  state.paused = false;
+  state.modal = null;
+  setPointerLockFailed(false);
+  state.mining = false;
+  monsterManager.clear();
+  sheepManager.clear();
+  arrowManager.clear();
+  keys.clear();
+  if (document.pointerLockElement) document.exitPointerLock();
+  ui.pause.classList.add('hidden');
+  ui.temporaryExit.classList.add('hidden');
+  ui.saveConflict.classList.add('hidden');
+  ui.saveFailure.classList.add('hidden');
+  ui.death.classList.add('hidden');
+  ui.inventory.classList.add('hidden');
+  ui.trade.classList.add('hidden');
+  ui.help.classList.add('hidden');
+  ui.hud.classList.add('hidden');
+  ui.start.classList.remove('hidden');
+  refreshSaveButton();
+}
+
+function requestTemporaryExit() {
+  ui.pause.classList.add('hidden');
+  ui.temporaryExit.classList.remove('hidden');
+  state.modal = 'temporary-exit';
+}
+
+function setWorldSwitchBusy(busy) {
+  ['new-world-btn', 'start-import-btn'].forEach((id) => {
+    $(`#${id}`).disabled = busy;
+  });
+  $$('.mode-switch button').forEach((button) => {
+    button.disabled = busy;
+  });
+  ui.worldList.querySelectorAll('button').forEach((button) => {
+    button.disabled = busy;
+  });
+}
+
+function setSaveBusy(busy) {
+  ['quick-save-btn', 'pause-save-btn', 'pause-export-btn', 'back-menu-btn', 'temporary-export-btn', 'temporary-discard-btn', 'save-failure-retry-btn', 'save-failure-export-btn', 'save-failure-discard-btn'].forEach((id) => {
+    $(`#${id}`).disabled = busy;
+  });
+}
+
+function setSaveConflictBusy(busy) {
+  ['save-conflict-export-btn', 'save-conflict-continue-btn', 'save-conflict-discard-btn'].forEach((id) => {
+    $(`#${id}`).disabled = busy;
+  });
+}
+
+function showSaveConflict(deleted) {
+  $('#save-conflict-message').textContent = deleted
+    ? '此世界已在其他标签页删除，当前进度未写入本地存档。可以导出副本，或放弃本次进度并退出。'
+    : '另一标签页已保存较新进度，当前进度未覆盖本地存档。可以导出副本，或放弃本次进度并退出。';
+  ui.pause.classList.add('hidden');
+  ui.saveFailure.classList.add('hidden');
+  ui.saveConflict.classList.remove('hidden');
+  state.modal = 'save-conflict';
+}
+
+function closeSaveConflict() {
+  ui.saveConflict.classList.add('hidden');
+  state.modal = null;
+  ui.pause.classList.remove('hidden');
+}
+
+function setSaveFailureBusy(busy) {
+  ['save-failure-retry-btn', 'save-failure-export-btn', 'save-failure-discard-btn'].forEach((id) => {
+    $(`#${id}`).disabled = busy;
+  });
+}
+
+function showSaveFailure() {
+  $('#save-failure-message').textContent = state.lastSaveError
+    ? `保存失败：${state.lastSaveError}。当前进度尚未写入本地存档，可以重试、导出副本，或放弃未保存进度并退出。`
+    : '保存失败，当前进度尚未写入本地存档。可以重试、导出副本，或放弃未保存进度并退出。';
+  ui.pause.classList.add('hidden');
+  ui.temporaryExit.classList.add('hidden');
+  ui.saveConflict.classList.add('hidden');
+  ui.saveFailure.classList.remove('hidden');
+  state.modal = 'save-failure';
+  setSaveFailureBusy(false);
+}
+
+function closeSaveFailure() {
+  ui.saveFailure.classList.add('hidden');
+  state.modal = null;
+  ui.pause.classList.remove('hidden');
+}
+
+async function retrySaveAndExit() {
+  if (state.savePending) return;
+  setSaveFailureBusy(true);
+  await state.saveQueue;
+  if (await saveLocal(true)) finishBackToMenu();
+  else if (state.lastSaveError) showSaveFailure();
+  setSaveFailureBusy(false);
+}
+
+async function backToMenu() {
+  if (!state.gameStarted) return finishBackToMenu();
+  if (state.temporaryWorld) return requestTemporaryExit();
+  await state.saveQueue;
+  if (!await saveLocal(true)) {
+    if (state.lastSaveError) showSaveFailure();
+    return;
+  }
+  finishBackToMenu();
+}
+
+async function exportWhileSaving() {
+  if (!state.world || state.savePending) return false;
+  await state.saveQueue;
+  exportSave();
+  return true;
+}
+
+function setTemporaryExitBusy(busy) {
+  ['temporary-export-btn', 'temporary-continue-btn', 'temporary-discard-btn'].forEach((id) => {
+    $(`#${id}`).disabled = busy;
+  });
+}
+
+function collidesPlayer(position) {
+  return !state.world.canPlayerFit(position.x, position.y, position.z);
+}
+
+function hasFootSupport(position) {
+  for (const [dx, dz] of [[0, 0], [-0.29, -0.29], [-0.29, 0.29], [0.29, -0.29], [0.29, 0.29]]) {
+    if (state.world.blocksMovement(Math.floor(position.x + dx), Math.floor(position.y - 0.06), Math.floor(position.z + dz))) return true;
+  }
+  return false;
+}
+
+function moveHorizontal(axis, amount, sneaking = false) {
+  const steps = Math.max(1, Math.ceil(Math.abs(amount) / 0.04));
+  const increment = amount / steps;
+  for (let i = 0; i < steps; i++) {
+    const candidate = player.position.clone();
+    candidate[axis] += increment;
+    if (sneaking && player.grounded && state.mode !== 'creative' && !hasFootSupport(candidate)) break;
+    if (!collidesPlayer(candidate)) {
+      player.position.copy(candidate);
+      continue;
+    }
+    if (player.grounded && state.mode !== 'creative' && !sneaking) {
+      candidate.y += 0.55;
+      if (!collidesPlayer(candidate)) {
+        player.position.copy(candidate);
+        continue;
+      }
+    }
+    break;
+  }
+}
+
+function moveVertical(amount) {
+  const steps = Math.max(1, Math.ceil(Math.abs(amount) / 0.035));
+  const increment = amount / steps;
+  for (let i = 0; i < steps; i++) {
+    const candidate = player.position.clone();
+    candidate.y += increment;
+    if (!collidesPlayer(candidate)) {
+      player.position.copy(candidate);
+      if (amount < 0) player.grounded = false;
+    } else {
+      if (amount < 0) player.grounded = true;
+      player.velocityY = 0;
+      break;
+    }
+  }
+}
+
+function updatePlayer(delta) {
+  if (!state.gameStarted || state.paused || state.modal || state.survival.dead) return;
+  const wasGrounded = player.grounded;
+  player.attackTimer = Math.max(0, player.attackTimer - delta);
+  if (state.bowCharging) state.bowCharge = Math.min(1, state.bowCharge + delta * 1.25);
+  const lookSpeed = 1.55 * delta;
+  if (keys.has('ArrowLeft')) player.yaw += lookSpeed;
+  if (keys.has('ArrowRight')) player.yaw -= lookSpeed;
+  if (keys.has('ArrowUp')) player.pitch += lookSpeed;
+  if (keys.has('ArrowDown')) player.pitch -= lookSpeed;
+  player.pitch = clamp(player.pitch, -1.52, 1.52);
+  const forwardInput = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
+  const rightInput = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
+  const direction = new THREE.Vector3();
+  direction.x = -Math.sin(player.yaw) * forwardInput + Math.cos(player.yaw) * rightInput;
+  direction.z = -Math.cos(player.yaw) * forwardInput - Math.sin(player.yaw) * rightInput;
+  if (direction.lengthSq() > 0) direction.normalize();
+  player.moving = direction.lengthSq() > 0;
+  const inWater = state.world.getBlock(Math.floor(player.position.x), Math.floor(player.position.y + 0.7), Math.floor(player.position.z)) === BLOCK.WATER;
+  const headUnderwater = state.world.getBlock(Math.floor(player.position.x), Math.floor(player.position.y + 1.65), Math.floor(player.position.z)) === BLOCK.WATER;
+  const climbing = state.mode === 'survival' && [0, 1].some((offset) => state.world.isClimbable(Math.floor(player.position.x), Math.floor(player.position.y + offset), Math.floor(player.position.z)));
+  player.climbing = climbing;
+  const sprint = keys.has('KeyR') || keys.has('ControlLeft') || keys.has('ControlRight');
+  const sneaking = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const speed = state.mode === 'creative' ? 8.2 : sneaking ? 1.35 : inWater ? 2.8 : climbing ? 2.3 : sprint ? 6.7 : 4.35;
+  moveHorizontal('x', direction.x * speed * delta, sneaking);
+  moveHorizontal('z', direction.z * speed * delta, sneaking);
+
+  if (state.mode === 'creative') {
+    const vertical = Number(keys.has('Space')) - Number(sneaking);
+    player.velocityY = vertical * 7;
+    player.grounded = false;
+  } else if (climbing) {
+    const climbInput = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
+    player.velocityY = climbInput * 3.2;
+    player.grounded = false;
+    player.peakY = -Infinity;
+    state.jumpQueued = false;
+  } else {
+    if (state.jumpQueued) {
+      if (inWater) player.velocityY = 4.6;
+      else if (player.grounded) player.velocityY = 8.1;
+      state.jumpQueued = false;
+    }
+    player.velocityY -= (inWater ? 5.5 : 22) * delta;
+    player.velocityY = Math.max(player.velocityY, inWater ? -3.2 : -34);
+    if (inWater) {
+      player.velocityY *= Math.pow(0.35, delta);
+      player.peakY = -Infinity;
+    }
+  }
+  if (player.grounded || climbing) player.peakY = -Infinity;
+  else player.peakY = Math.max(player.peakY, player.position.y);
+  moveVertical(player.velocityY * delta);
+  if (player.grounded && !wasGrounded) {
+    const damage = inWater || climbing ? 0 : fallDamage(player.peakY - player.position.y);
+    if (damage > 0) hurtPlayer(damage, `你从 ${Math.max(0, Math.floor(player.peakY - player.position.y))} 格高处摔下`);
+    player.peakY = -Infinity;
+  }
+  if (player.position.y < -8) killPlayer('你掉进了虚空');
+  if (player.moving && (player.grounded || state.mode === 'creative')) player.bobPhase += delta * speed * 2.1;
+  if (state.mode === 'survival' && !state.survival.dead) {
+    const events = tickSurvival(state.survival, delta, { moving: player.moving, sprinting: sprint, digging: state.mining, headUnderwater });
+    if (events.includes('drown')) toast('氧气耗尽，正在溺水', 'error');
+    if (events.includes('starve')) toast('饥饿过度，生命正在流失', 'error');
+    if (state.survival.dead) killPlayer(state.survival.deathReason);
+  }
+  player.wasGrounded = player.grounded;
+  updateCamera(delta);
+}
+
+function updateCamera(delta) {
+  if (!state.world) return;
+  if (!state.gameStarted) {
+    menuTime += delta;
+    const radius = 23;
+    camera.position.set(Math.cos(menuTime * 0.055) * radius, TERRAIN_OFFSET + 16.5 + Math.sin(menuTime * 0.11) * 1.2, Math.sin(menuTime * 0.055) * radius);
+    camera.lookAt(0, TERRAIN_OFFSET + 8.5, 0);
+    return;
+  }
+  const bob = player.moving && (player.grounded || state.mode === 'creative') ? Math.sin(player.bobPhase) * 0.026 : 0;
+  camera.position.set(player.position.x, player.position.y + 1.62 + bob, player.position.z);
+  camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
+}
+
+function updateEnvironment(delta) {
+  if (state.gameStarted && !state.paused && !state.modal) {
+    state.timeOfDay += delta / DAY_LENGTH_SECONDS;
+    if (state.timeOfDay >= 1) {
+      state.timeOfDay -= 1;
+      state.day++;
+      state.world?.setDay(state.day);
+    }
+  }
+  const angle = (state.timeOfDay - 0.25) * Math.PI * 2;
+  const elevation = Math.sin(angle);
+  const daylight = smoothstep(-0.16, 0.28, elevation);
+  const dawn = clamp(1 - Math.abs(elevation) * 4.5, 0, 1) * smoothstep(-0.2, 0.12, elevation);
+  const nightTop = new THREE.Color('#07101d');
+  const dayTop = new THREE.Color('#68b5e3');
+  const nightBottom = new THREE.Color('#142235');
+  const dayBottom = new THREE.Color('#dcecf0');
+  const dawnBottom = new THREE.Color('#efad78');
+  const top = nightTop.clone().lerp(dayTop, daylight);
+  const bottom = nightBottom.clone().lerp(dayBottom, daylight).lerp(dawnBottom, dawn * 0.62);
+  skyMaterial.uniforms.topColor.value.copy(top);
+  skyMaterial.uniforms.bottomColor.value.copy(bottom);
+  scene.fog.color.copy(bottom);
+  const viewRadius = (VIEW_DISTANCE + 0.5) * CHUNK_SIZE;
+  scene.fog.near = viewRadius * 0.55;
+  scene.fog.far = viewRadius;
+  hemisphere.intensity = 0.28 + daylight * 1.55;
+  sunlight.intensity = 0.08 + daylight * 2.75;
+  sunlight.color.set('#ffd2a0').lerp(new THREE.Color('#fff1d5'), daylight);
+  const sunDirection = new THREE.Vector3(Math.cos(angle) * 0.78, elevation, -0.48).normalize();
+  sunlight.position.copy(camera.position).addScaledVector(sunDirection, 55);
+  sunlight.target.position.copy(camera.position);
+  sunMesh.position.copy(camera.position).addScaledVector(sunDirection, 96);
+  moonMesh.position.copy(camera.position).addScaledVector(sunDirection, -96);
+  sunMesh.visible = elevation > -0.18;
+  moonMesh.visible = elevation < 0.18;
+  starMaterial.opacity = (1 - daylight) * 0.9;
+  stars.position.copy(camera.position);
+  sky.position.copy(camera.position);
+  cloudMaterial.opacity = 0.2 + daylight * 0.55;
+  cloudMaterial.color.set('#738198').lerp(new THREE.Color('#ffffff'), daylight);
+  cloudGroup.children.forEach((cloud) => {
+    cloud.position.x += cloud.userData.speed * delta;
+    cloud.position.x = camera.position.x + ((((cloud.position.x - camera.position.x + 90) % 180) + 180) % 180) - 90;
+    cloud.position.z = camera.position.z + ((((cloud.position.z - camera.position.z + 65) % 130) + 130) % 130) - 65;
+  });
+  torchTimer += delta;
+  if (torchTimer > 0.2 && state.world) {
+    torchTimer = 0;
+    updateTorchLights();
+  }
+}
+
+function updateTorchLights() {
+  const torches = [];
+  const centerX = Math.floor(player.position.x);
+  const centerZ = Math.floor(player.position.z);
+  for (let z = centerZ - 14; z <= centerZ + 14; z++) {
+    for (let x = centerX - 14; x <= centerX + 14; x++) {
+      for (let y = Math.max(1, Math.floor(player.position.y) - 7); y <= Math.min(WORLD_HEIGHT - 1, Math.floor(player.position.y) + 9); y++) {
+        if (state.world.getBlock(x, y, z) !== BLOCK.TORCH) continue;
+        const distance = Math.hypot(x + 0.5 - player.position.x, y - player.position.y, z + 0.5 - player.position.z);
+        if (distance < 17) torches.push({ x, y, z, distance });
+      }
+    }
+  }
+  torches.sort((a, b) => a.distance - b.distance);
+  const time = performance.now() / 1000;
+  torchLights.forEach((light, index) => {
+    const torch = torches[index];
+    light.intensity = torch ? 18 * (1 - torch.distance / 24) * (0.92 + Math.sin(time * 11 + index * 2.7) * 0.08) : 0;
+    if (torch) light.position.set(torch.x + 0.5, torch.y + 0.62, torch.z + 0.5);
+  });
+}
+
+function updateTarget() {
+  if (!state.world || !state.gameStarted || state.paused || state.modal) {
+    state.target = null;
+    selectionBox.visible = false;
+    crackMesh.visible = false;
+    return;
+  }
+  camera.getWorldDirection(raycasterDirection);
+  const monsterTarget = state.mode === 'survival' ? monsterManager.raycast(camera.position, raycasterDirection) : null;
+  const animalTarget = state.mode === 'survival' ? sheepManager.raycast(camera.position, raycasterDirection) : null;
+  const blockTarget = state.world.raycast(camera.position, raycasterDirection, 6);
+  const villagerTarget = state.world.raycastVillager(camera.position, raycasterDirection, 6);
+  state.target = monsterTarget && (!blockTarget || monsterTarget.distance < blockTarget.distance)
+    ? monsterTarget
+    : animalTarget && (!blockTarget || animalTarget.distance < blockTarget.distance) ? animalTarget
+      : villagerTarget && (!blockTarget || villagerTarget.distance < blockTarget.distance) ? villagerTarget : blockTarget;
+  if (state.target?.type === 'block') {
+    selectionBox.visible = true;
+    selectionBox.position.set(state.target.x + 0.5, state.target.y + 0.5, state.target.z + 0.5);
+  } else selectionBox.visible = false;
+}
+
+function miningKey(target) {
+  return target ? `${target.x},${target.y},${target.z},${target.id}` : '';
+}
+
+function updateMining(delta) {
+  if (!state.mining || state.target?.type !== 'block' || state.modal || state.paused) {
+    state.mineProgress = 0;
+    crackMesh.visible = false;
+    $('#mine-progress').classList.add('hidden');
+    return;
+  }
+  const key = miningKey(state.target);
+  const definition = BLOCKS[state.target.id];
+  if (key !== state.mineTargetKey) {
+    state.mineTargetKey = key;
+    state.mineProgress = 0;
+    if (state.mode === 'survival' && !canHarvestDefinition(definition)) toast('工具等级不足，破坏后不会掉落', 'error');
+  }
+  if (definition.unbreakable) {
+    state.mineProgress = 0;
+    crackMesh.visible = false;
+    $('#mine-progress').classList.add('hidden');
+    return;
+  }
+  const held = state.inventory.heldItem();
+  const toolMatches = held?.type === 'tool' && held.tool === definition.tool;
+  const speed = state.mode === 'creative' ? 100 : toolMatches ? held.speed : definition.tool === 'pickaxe' ? 0.65 : 1;
+  const requiredTime = definition.hardness / speed;
+  state.mineProgress += delta / requiredTime;
+  const stage = clamp(Math.floor(state.mineProgress * crackTextures.length), 0, crackTextures.length - 1);
+  crackMaterial.map = crackTextures[stage];
+  crackMaterial.needsUpdate = true;
+  crackMesh.visible = true;
+  crackMesh.position.copy(selectionBox.position);
+  const progress = $('#mine-progress');
+  progress.classList.remove('hidden');
+  progress.firstElementChild.style.width = `${clamp(state.mineProgress, 0, 1) * 100}%`;
+  if (state.mineProgress >= 1) breakBlock();
+}
+
+function spawnParticles(x, y, z, color, count = 14) {
+  for (let i = 0; i < count; i++) {
+    const material = new THREE.MeshBasicMaterial({ color, transparent: true });
+    const mesh = new THREE.Mesh(particleGeometry, material);
+    mesh.position.set(x + 0.2 + Math.random() * 0.6, y + 0.2 + Math.random() * 0.6, z + 0.2 + Math.random() * 0.6);
+    scene.add(mesh);
+    particles.push({ mesh, velocity: new THREE.Vector3((Math.random() - 0.5) * 3.2, 1.5 + Math.random() * 2.8, (Math.random() - 0.5) * 3.2), life: 0.65 + Math.random() * 0.25, maxLife: 0.9 });
+  }
+}
+
+function getDropMaterial(id) {
+  if (dropMaterials.has(id)) return dropMaterials.get(id);
+  const item = ITEMS[id];
+  let material;
+  if (item.type === 'block') {
+    material = new THREE.MeshStandardMaterial({ color: item.color, roughness: 0.82, metalness: 0 });
+  } else {
+    if (!dropIconTextures.has(id)) {
+      const texture = new THREE.TextureLoader().load(getItemIcon(id));
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.magFilter = THREE.NearestFilter;
+      texture.minFilter = THREE.NearestFilter;
+      dropIconTextures.set(id, texture);
+    }
+    material = new THREE.SpriteMaterial({ map: dropIconTextures.get(id), transparent: true, depthWrite: false });
+  }
+  dropMaterials.set(id, material);
+  return material;
+}
+
+function spawnItemDrop(id, count, x, y, z, durability = ITEMS[id]?.durability || null, allowMerge = true) {
+  const item = ITEMS[id];
+  if (!item || !Number.isFinite(count) || count <= 0) return null;
+  if (allowMerge) {
+    const merged = mergeItemDrop(itemDrops, id, count, item.type === 'tool' ? durability : null, { x, y, z }, 0, null, (from, to) => hasClearVoxelPath(from, to));
+    if (merged) {
+      state.saveDirty = true;
+      return merged;
+    }
+  }
+  const mesh = item.type === 'block' ? new THREE.Mesh(dropGeometry, getDropMaterial(id)) : new THREE.Sprite(getDropMaterial(id));
+  if (item.type !== 'block') mesh.scale.set(0.48, 0.48, 0.48);
+  else mesh.castShadow = true;
+  mesh.position.set(x + 0.5 + (Math.random() - 0.5) * 0.25, y + 0.55, z + 0.5 + (Math.random() - 0.5) * 0.25);
+  scene.add(mesh);
+  const drop = {
+    id,
+    count,
+    durability: ITEMS[id].type === 'tool' ? durability : null,
+    mesh,
+    velocity: new THREE.Vector3((Math.random() - 0.5) * 2.2, 2.4 + Math.random() * 1.2, (Math.random() - 0.5) * 2.2),
+    age: 0,
+    delay: 1.1,
+    mergeOnGround: false,
+  };
+  itemDrops.push(drop);
+  return drop;
+}
+
+function spillItemStack(id, count, x, y, z, durability = null) {
+  const stacks = splitItemStack(id, count, durability);
+  const existingDrops = new Set(itemDrops);
+  let spilled = 0;
+  for (const stack of stacks) {
+    const drop = spawnItemDrop(stack.id, stack.count, x, y, z, stack.durability, true);
+    if (!drop) break;
+    spilled += stack.count;
+    if (existingDrops.has(drop)) continue;
+    drop.mesh.position.set(x + 0.5 + (Math.random() - 0.5) * 0.3, y + 0.35, z + 0.5 + (Math.random() - 0.5) * 0.3);
+    drop.velocity.set((Math.random() - 0.5) * 2.5, 2.8 + Math.random(), (Math.random() - 0.5) * 2.5);
+  }
+  if (spilled) state.saveDirty = true;
+  return Math.max(0, Math.floor(count) - spilled);
+}
+
+function clearItemDrops() {
+  itemDrops.forEach((drop) => scene.remove(drop.mesh));
+  itemDrops.length = 0;
+}
+
+function dropCollides(x, y, z, radius = 0.13) {
+  for (let by = Math.floor(y - radius); by <= Math.floor(y + radius); by++) {
+    for (let bz = Math.floor(z - radius); bz <= Math.floor(z + radius); bz++) {
+      for (let bx = Math.floor(x - radius); bx <= Math.floor(x + radius); bx++) {
+        if (state.world.blocksMovement(bx, by, bz)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function removeItemDrop(index) {
+  scene.remove(itemDrops[index].mesh);
+  itemDrops.splice(index, 1);
+}
+
+function hasClearVoxelPath(from, to) {
+  dropPathDirection.subVectors(to, from);
+  const distance = dropPathDirection.length();
+  if (distance < 1e-6) return true;
+  return !state.world.raycast(from, dropPathDirection.multiplyScalar(1 / distance), distance, true);
+}
+
+function collectItemDrop(drop) {
+  const previousCount = drop.count;
+  const leftover = state.inventory.addItem(drop.id, previousCount, drop.durability);
+  if (drop.id !== 'iron_ore' || state.mode !== 'survival') return leftover;
+  if (leftover < previousCount) {
+    notifyVillageQuestEvent('iron_ore_picked_up');
+    return leftover;
+  }
+  const entry = state.world.quest.quests?.[VILLAGE_QUEST.id];
+  const now = performance.now();
+  if (entry?.phase === 'mining' && now - state.ironPickupNoticeAt > 2500) {
+    state.ironPickupNoticeAt = now;
+    toast('铁矿在地上，腾出一格再拾取', 'error');
+  }
+  return leftover;
+}
+
+function updateItemDrops(delta) {
+  if (!state.world || state.paused || delta <= 0) return;
+  const pickupTarget = player.position.clone().add(new THREE.Vector3(0, 0.9, 0));
+  for (let index = itemDrops.length - 1; index >= 0; index--) {
+    const drop = itemDrops[index];
+    drop.age += delta;
+    const distance = drop.mesh.position.distanceTo(pickupTarget);
+    if (!state.survival.dead && drop.age > drop.delay && distance < (drop.grounded ? 1.45 : 1.8) && hasClearVoxelPath(pickupTarget, drop.mesh.position)) {
+      if (distance < 2.4) drop.mesh.position.lerp(pickupTarget, 1 - Math.exp(-delta * 7));
+      if (distance < 1.05 && hasClearVoxelPath(pickupTarget, drop.mesh.position)) {
+        const previousCount = drop.count;
+        const leftover = collectItemDrop(drop);
+        if (leftover < previousCount) {
+          state.saveDirty = true;
+          refreshHotbar();
+          playSound('pickup');
+        }
+        if (leftover === 0) {
+          removeItemDrop(index);
+          continue;
+        }
+        drop.count = leftover;
+      }
+    }
+
+    const radius = drop.mesh.isSprite ? 0.24 : 0.15;
+    const previousX = drop.mesh.position.x;
+    const nextX = previousX + drop.velocity.x * delta;
+    if (!dropCollides(nextX, drop.mesh.position.y, drop.mesh.position.z, radius)) drop.mesh.position.x = nextX;
+    else drop.velocity.x *= -0.25;
+    const previousZ = drop.mesh.position.z;
+    const nextZ = previousZ + drop.velocity.z * delta;
+    if (!dropCollides(drop.mesh.position.x, drop.mesh.position.y, nextZ, radius)) drop.mesh.position.z = nextZ;
+    else drop.velocity.z *= -0.25;
+
+    drop.velocity.y -= 12 * delta;
+    const previousY = drop.mesh.position.y;
+    const nextY = previousY + drop.velocity.y * delta;
+    if (!dropCollides(drop.mesh.position.x, nextY, drop.mesh.position.z, radius)) {
+      drop.mesh.position.y = nextY;
+      drop.grounded = false;
+    } else if (nextY < previousY) {
+      let safeY = previousY;
+      let blockedY = nextY;
+      for (let step = 0; step < 8; step++) {
+        const middleY = (safeY + blockedY) / 2;
+        if (dropCollides(drop.mesh.position.x, middleY, drop.mesh.position.z, radius)) blockedY = middleY;
+        else safeY = middleY;
+      }
+      drop.mesh.position.y = safeY;
+      drop.velocity.y = 0;
+      drop.grounded = true;
+      if (drop.mergeOnGround) {
+        drop.mergeOnGround = false;
+        const point = drop.mesh.position;
+        const merged = mergeItemDrop(itemDrops, drop.id, drop.count, ITEMS[drop.id].type === 'tool' ? drop.durability : null, point, drop.age, drop, (from, to) => hasClearVoxelPath(from, to));
+        if (merged) {
+          removeItemDrop(index);
+          state.saveDirty = true;
+          continue;
+        }
+      }
+    } else {
+      drop.mesh.position.y = previousY;
+      drop.velocity.y = 0;
+    }
+    const friction = drop.grounded ? Math.pow(0.08, delta) : Math.pow(0.62, delta);
+    drop.velocity.x *= friction;
+    drop.velocity.z *= friction;
+    if (drop.mesh.isMesh) {
+      drop.mesh.rotation.y += delta * 2.4;
+      drop.mesh.rotation.x = drop.grounded ? 0.18 : Math.sin(drop.age * 5) * 0.18;
+    } else drop.mesh.material.rotation = Math.sin(drop.age * 2) * 0.08;
+    if (drop.age > 300) removeItemDrop(index);
+  }
+}
+
+function updateParticles(delta) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const particle = particles[i];
+    particle.life -= delta;
+    particle.velocity.y -= 9 * delta;
+    particle.mesh.position.addScaledVector(particle.velocity, delta);
+    particle.mesh.rotation.x += delta * 5;
+    particle.mesh.rotation.y += delta * 4;
+    particle.mesh.material.opacity = clamp(particle.life / particle.maxLife, 0, 1);
+    if (particle.life <= 0) {
+      scene.remove(particle.mesh);
+      particle.mesh.material.dispose();
+      particles.splice(i, 1);
+    }
+  }
+}
+
+function canHarvestDefinition(definition, held = state.inventory.heldItem()) {
+  return !definition.tier || (held?.type === 'tool' && held.tool === definition.tool && held.tier >= definition.tier);
+}
+
+function chestKeyForBlock(x, y, z) {
+  const facility = state.world.quest.quests?.[REBUILD_QUEST_ID]?.worldChanges?.facility;
+  return facility?.type === 'warehouse' && facility.repaired && facility.x === x && facility.y === y && facility.z === z
+    ? 'public:warehouse'
+    : `${x},${y},${z}`;
+}
+
+function breakBlock() {
+  const target = state.target;
+  if (target?.type !== 'block') return;
+  const definition = BLOCKS[target.id];
+  if (!definition || definition.unbreakable) return;
+  const facility = state.world.quest.quests?.[REBUILD_QUEST_ID]?.worldChanges?.facility;
+  if (facility?.repaired && target.id !== BLOCK.CHEST && facility.x === target.x && facility.y === target.y && facility.z === target.z) {
+    toast('村庄设施不能破坏');
+    return;
+  }
+  const held = state.inventory.heldItem();
+  const canHarvest = canHarvestDefinition(definition, held);
+  const cropAbove = target.id === BLOCK.FARMLAND ? state.world.getBlock(target.x, target.y + 1, target.z) : BLOCK.AIR;
+  const cropStage = target.id === BLOCK.WHEAT || cropAbove === BLOCK.WHEAT;
+  const cropY = target.id === BLOCK.WHEAT ? target.y : target.y + 1;
+  const cropMature = cropStage && state.world.isCropMature(target.x, cropY, target.z);
+  const doorPair = target.id === BLOCK.DOOR ? state.world.getDoorPair(target.x, target.y, target.z) : [];
+  const caneParts = [];
+  if (target.id === BLOCK.SUGARCANE) {
+    for (let y = target.y; y < WORLD_HEIGHT && state.world.getBlock(target.x, y, target.z) === BLOCK.SUGARCANE; y++) caneParts.push({ x: target.x, y, z: target.z });
+  }
+  if (!state.world.setBlock(target.x, target.y, target.z, BLOCK.AIR)) return;
+  for (const part of caneParts) if (part.y !== target.y) state.world.setBlock(part.x, part.y, part.z, BLOCK.AIR);
+  for (const part of doorPair) {
+    if (part.x !== target.x || part.y !== target.y || part.z !== target.z) state.world.setBlock(part.x, part.y, part.z, BLOCK.AIR);
+  }
+  if (target.id === BLOCK.FARMLAND && cropAbove === BLOCK.WHEAT) {
+    state.world.setBlock(target.x, target.y + 1, target.z, BLOCK.AIR);
+  }
+  spawnParticles(target.x, target.y, target.z, definition.color);
+  playSound('break');
+  if (cropStage && (state.mode === 'survival' || state.mode === 'creative')) {
+    if (cropMature) {
+      spawnItemDrop('wheat', 2, target.x, cropY, target.z);
+      if (state.mode === 'survival' && Math.random() < 0.45) spawnItemDrop('wheat_seeds', 1, target.x, cropY, target.z);
+    }
+    spawnItemDrop('wheat_seeds', 1, target.x, cropY, target.z);
+  }
+  const dropId = held?.tool === 'shears' && target.id === BLOCK.LEAVES ? 'leaves'
+    : definition.drop === undefined ? definition.key : definition.drop;
+  if (state.mode === 'survival' && canHarvest && dropId && target.id !== BLOCK.WHEAT) spawnItemDrop(dropId, target.id === BLOCK.SUGARCANE ? caneParts.length : definition.dropCount || 1, target.x, target.y, target.z);
+  if (state.mode === 'survival' && canHarvest && definition.extraDrops && target.id !== BLOCK.WHEAT) {
+    for (const drop of definition.extraDrops) {
+      if (drop.chance !== undefined && Math.random() >= drop.chance) continue;
+      spawnItemDrop(drop.id, drop.count, target.x, target.y, target.z);
+    }
+  }
+  if (state.mode === 'survival' && held?.type === 'tool') {
+    const stack = state.inventory.slots[state.inventory.selected];
+    stack.durability--;
+    if (stack.durability <= 0) {
+      state.inventory.slots[state.inventory.selected] = null;
+      toast(`${held.name}已损坏`, 'error');
+    }
+  }
+  if (target.id === BLOCK.FURNACE) {
+    const key = `${target.x},${target.y},${target.z}`;
+    const furnace = state.furnaces.get(key);
+    if (furnace) {
+      for (const stack of furnace.slots) {
+        if (stack) spillItemStack(stack.id, stack.count, target.x, target.y, target.z, stack.durability);
+      }
+    }
+    state.furnaces.delete(key);
+    if (state.activeFurnaceKey === key && state.modal === 'furnace') closeModal();
+  } else if (target.id === BLOCK.CHEST) {
+    const key = chestKeyForBlock(target.x, target.y, target.z);
+    const chest = state.chests.get(key);
+    if (chest) {
+      for (const stack of chest) {
+        if (stack) spillItemStack(stack.id, stack.count, target.x, target.y, target.z, stack.durability);
+      }
+    }
+    state.chests.delete(key);
+    if (state.activeChestKey === key && state.modal === 'chest') closeModal();
+  }
+  state.mineProgress = 0;
+  state.mineTargetKey = '';
+  state.saveDirty = true;
+  refreshHotbar();
+  updateTarget();
+}
+
+function blockIntersectsPlayer(x, y, z) {
+  const p = player.position;
+  return p.x + 0.29 > x && p.x - 0.29 < x + 1 && p.y + 1.74 > y && p.y < y + 1 && p.z + 0.29 > z && p.z - 0.29 < z + 1;
+}
+
+function placeBlock() {
+  if (state.target?.type !== 'block') return;
+  const stack = state.inventory.slots[state.inventory.selected];
+  const item = stack ? ITEMS[stack.id] : null;
+  if (!item || item.type !== 'block') {
+    toast('请先在快捷栏中选择可放置的方块');
+    return;
+  }
+  const { x, y, z } = state.target.previous;
+  if (!state.world.inBounds(x, y, z)) return;
+  const occupant = state.world.getBlock(x, y, z);
+  if (![BLOCK.AIR, BLOCK.WATER].includes(occupant)) {
+    toast(occupant === BLOCK.WHEAT ? '这里种着小麦，请先收割再放置方块' : '预定位置被方块占用，无法放置', 'error');
+    return;
+  }
+  if (blockIntersectsPlayer(x, y, z)) return;
+  if (item.blockId === BLOCK.TORCH && !state.world.isSolid(x, y - 1, z)) {
+    toast('火把需要放置在固体方块上');
+    return;
+  }
+  if (item.blockId === BLOCK.SAPLING && ![BLOCK.GRASS, BLOCK.DIRT].includes(state.world.getBlock(x, y - 1, z))) {
+    toast('树苗需要放置在泥土或草方块上');
+    return;
+  }
+  if (item.blockId === BLOCK.TRAPDOOR && !state.world.isSolid(x, y - 1, z)) {
+    toast('活板门需要放置在固体方块上');
+    return;
+  }
+  if (item.blockId === BLOCK.SUGARCANE) {
+    const adjacentWater = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) =>
+      state.world.getBlock(x + dx, y - 1, z + dz) === BLOCK.WATER || state.world.getBlock(x + dx, y, z + dz) === BLOCK.WATER,
+    );
+    if (!adjacentWater) {
+      toast('甘蔗需要种植在水边');
+      return;
+    }
+  }
+  const shapeState = { facing: ((Math.round(-player.yaw / (Math.PI / 2)) % 4) + 4) % 4, open: false };
+  if (item.blockId === BLOCK.DOOR) {
+    const top = { x, y: y + 1, z };
+    if (!state.world.inBounds(top.x, top.y, top.z) || ![BLOCK.AIR, BLOCK.WATER].includes(state.world.getBlock(top.x, top.y, top.z))) {
+      toast('门需要上下两格空间');
+      return;
+    }
+    if (blockIntersectsPlayer(top.x, top.y, top.z)) return;
+    if (!state.world.setBlock(x, y, z, BLOCK.DOOR) || !state.world.setBlock(top.x, top.y, top.z, BLOCK.DOOR)) {
+      state.world.setBlock(x, y, z, BLOCK.AIR);
+      toast('无法放置双格门');
+      return;
+    }
+  } else if (!state.world.setBlock(x, y, z, item.blockId, { blockState: shapeState })) return;
+  if (state.mode !== 'creative') state.inventory.consumeSelected();
+  spawnParticles(x, y, z, item.color, 5);
+  playSound('place');
+  state.saveDirty = true;
+  refreshHotbar();
+  updateTarget();
+}
+
+function isNightTime(timeOfDay) {
+  const elevation = Math.sin((timeOfDay - 0.25) * Math.PI * 2);
+  return elevation < -0.08;
+}
+
+function bedActionLabel(timeOfDay) {
+  return isNightTime(timeOfDay) ? '右键睡到清晨 · 设置重生点' : '右键设置重生点';
+}
+
+function sleepInBed(target) {
+  state.respawn = { x: target.x + 0.5, y: target.y + 1, z: target.z + 0.5 };
+  state.saveDirty = true;
+  if (!isNightTime(state.timeOfDay)) {
+    toast('重生点已设置在这张床边；夜晚使用床可跳过黑夜');
+    playSound('pickup');
+    return false;
+  }
+  const beforeMidnight = state.timeOfDay >= 0.5;
+  const skippedSeconds = ((beforeMidnight ? 1 : 0) + 0.26 - state.timeOfDay) * DAY_LENGTH_SECONDS;
+  state.world.updateCrops(skippedSeconds);
+  state.world.updateSaplings(skippedSeconds);
+  state.timeOfDay = 0.26;
+  if (beforeMidnight) {
+    state.day++;
+    state.world.setDay(state.day);
+  }
+  toast(`已睡到第 ${state.day} 天清晨`);
+  playSound('pickup');
+  return true;
+}
+
+function useHoe() {
+  const stack = state.inventory.slots[state.inventory.selected];
+  if (ITEMS[stack?.id]?.tool !== 'hoe') return false;
+  const target = state.target;
+  if (target?.type !== 'block' || ![BLOCK.DIRT, BLOCK.GRASS].includes(target.id)) return false;
+  const y = target.y + 1;
+  if (!state.world.inBounds(target.x, y, target.z)) return false;
+  if (state.world.getBlock(target.x, y, target.z) !== BLOCK.AIR) {
+    toast('请先清理这片土地上方的方块');
+    return true;
+  }
+  if (!state.world.setBlock(target.x, target.y, target.z, BLOCK.FARMLAND)) return false;
+  if (state.mode !== 'creative') {
+    stack.durability--;
+    if (stack.durability <= 0) {
+      state.inventory.slots[state.inventory.selected] = null;
+      toast(`${ITEMS[stack.id].name}已损坏`, 'error');
+    }
+  }
+  spawnParticles(target.x, target.y, target.z, '#8a6245', 6);
+  playSound('place');
+  state.saveDirty = true;
+  toast('已开垦为耕地，可以播种小麦了');
+  refreshHotbar();
+  updateTarget();
+  return true;
+}
+
+function useWheatSeeds() {
+  const stack = state.inventory.slots[state.inventory.selected];
+  if (stack?.id !== 'wheat_seeds') return false;
+  const target = state.target;
+  if (target?.type !== 'block' || target.id !== BLOCK.FARMLAND) return false;
+  const y = target.y + 1;
+  if (!state.world.inBounds(target.x, y, target.z)) return false;
+  if (state.world.getBlock(target.x, y, target.z) !== BLOCK.AIR) {
+    toast('请先收割这块耕地上的小麦');
+    return true;
+  }
+  if (!state.world.plantWheat(target.x, y, target.z)) return false;
+  if (state.mode !== 'creative') state.inventory.consumeSelected();
+  spawnParticles(target.x, y, target.z, '#c8ae4e', 5);
+  playSound('place');
+  state.saveDirty = true;
+  toast('已种下小麦幼苗');
+  refreshHotbar();
+  updateTarget();
+  return true;
+}
+
+function useBucket() {
+  const stack = state.inventory.slots[state.inventory.selected];
+  if (!['bucket', 'water_bucket'].includes(stack?.id)) return false;
+  const target = state.target;
+  if (target?.type !== 'block') return false;
+  const slot = state.inventory.slots[state.inventory.selected];
+  if (stack.id === 'water_bucket') {
+    const { x, y, z } = target.previous;
+    if (!state.world.inBounds(x, y, z) || state.world.getBlock(x, y, z) !== BLOCK.AIR) {
+      toast('请瞄准空气位置倒水');
+      return true;
+    }
+    if (blockIntersectsPlayer(x, y, z)) {
+      toast('不能把水倒在玩家所在位置');
+      return true;
+    }
+    if (!state.world.setBlock(x, y, z, BLOCK.WATER, { activeFluid: true, waterLevel: 7 })) return true;
+    slot.id = 'bucket';
+    toast('已倒出一桶水');
+  } else {
+    const { x, y, z } = target.previous;
+    if (!state.world.inBounds(x, y, z) || state.world.getBlock(x, y, z) !== BLOCK.WATER) {
+      toast('请瞄准水源使用空桶装水');
+      return true;
+    }
+    if (!state.world.setBlock(x, y, z, BLOCK.AIR)) return true;
+    slot.id = 'water_bucket';
+    toast('已装满一桶水');
+  }
+  state.saveDirty = true;
+  playSound('place');
+  refreshHotbar();
+  updateTarget();
+  return true;
+}
+
+function interactBlock() {
+  if (!state.target) return false;
+  if (state.target.type === 'animal') {
+    if (state.inventory.heldItem()?.tool === 'shears') shearSheep(state.target.entity);
+    else feedSheep(state.target.entity);
+    return true;
+  }
+  if (state.target.type === 'villager') {
+    openTrade(state.target.key);
+    return true;
+  }
+  if (useHoe()) return true;
+  if (useWheatSeeds()) return true;
+  if (useBucket()) return true;
+  const definition = BLOCKS[state.target.id];
+  if (!definition?.interactive) return false;
+  if (state.target.id === BLOCK.CRAFTING_TABLE) openInventory(3);
+  else if (state.target.id === BLOCK.FURNACE) openFurnace(state.target.x, state.target.y, state.target.z);
+  else if (state.target.id === BLOCK.CHEST) openChest(state.target.x, state.target.y, state.target.z);
+  else if (state.target.id === BLOCK.BED) sleepInBed(state.target);
+  else if (state.target.id === BLOCK.DOOR) toggleDoor(state.target.x, state.target.y, state.target.z);
+  else if (state.target.id === BLOCK.FENCE_GATE) {
+    state.world.toggleBlockState(state.target.x, state.target.y, state.target.z);
+    state.saveDirty = true;
+    playSound('place');
+  } else if (state.target.id === BLOCK.TRAPDOOR) {
+    state.world.toggleBlockState(state.target.x, state.target.y, state.target.z);
+    state.saveDirty = true;
+    playSound('place');
+  } else if (state.target.id === BLOCK.ANVIL) {
+    const stack = state.inventory.slots[state.inventory.selected];
+    const upgrades = { stone_pickaxe: 'iron_pickaxe', stone_axe: 'iron_axe', stone_shovel: 'iron_shovel', stone_hoe: 'iron_hoe' };
+    const output = upgrades[stack?.id];
+    if (output && state.inventory.countItem('iron_ingot') >= 1) {
+      state.inventory.removeItem('iron_ingot', 1);
+      state.inventory.slots[state.inventory.selected] = { id: output, count: 1, durability: ITEMS[output].durability };
+      state.saveDirty = true;
+      toast(`${ITEMS[stack.id].name}已改造成${ITEMS[output].name}`);
+      playSound('pickup');
+      refreshHotbar();
+    } else {
+      toast('手持石镐、石斧、石锹或石锄，并携带 1 块铁锭才能改造');
+    }
+  }
+  return true;
+}
+
+function toggleDoor(x, y, z) {
+  state.world.toggleDoor(x, y, z);
+  const closed = !state.world.getDoorState(x, y, z).open;
+  if (closed && collidesPlayer(player.position)) {
+    state.world.toggleDoor(x, y, z);
+    toast('门后没有足够空间，无法关门', 'error');
+    return;
+  }
+  state.saveDirty = true;
+  playSound('place');
+}
+
+function useSelectedFood() {
+  if (state.survival.dead) return false;
+  const stack = state.inventory.slots[state.inventory.selected];
+  const item = stack ? ITEMS[stack.id] : null;
+  if (item?.type !== 'food') {
+    toast('请先在快捷栏选择可食用食物');
+    return false;
+  }
+  if (!eatFood(state.survival, item)) {
+    toast(state.survival.eatCooldown > 0 ? '正在进食，请稍候' : '饥饿值已满');
+    return false;
+  }
+  const healed = healSurvival(state.survival, 1);
+  state.inventory.consumeSelected();
+  if (item.returnItem) state.inventory.addItem(item.returnItem, 1);
+  state.saveDirty = true;
+  refreshHotbar();
+  renderInventory();
+  playSound('pickup');
+  toast(`食用${item.name} · 饥饿 +${item.hunger}${healed ? ' · 生命 +1' : ''}`);
+  return true;
+}
+
+function pickBlock() {
+  if (state.target?.type !== 'block') return;
+  const key = BLOCKS[state.target.id]?.key;
+  if (!key) return;
+  let index = state.inventory.slots.findIndex((stack) => stack?.id === key);
+  if (index < 0 && state.mode === 'creative') {
+    state.inventory.addItem(key, 64);
+    index = state.inventory.slots.findIndex((stack) => stack?.id === key);
+  }
+  if (index >= 0) {
+    state.inventory.selected = index < 9 ? index : state.inventory.selected;
+    if (index >= 9) {
+      const empty = state.inventory.slots.slice(0, 9).findIndex((stack) => !stack);
+      if (empty >= 0) {
+        [state.inventory.slots[empty], state.inventory.slots[index]] = [state.inventory.slots[index], state.inventory.slots[empty]];
+        state.inventory.selected = empty;
+      }
+    }
+    refreshHotbar();
+  }
+}
+
+function dropHeldItem() {
+  const stack = state.inventory.slots[state.inventory.selected];
+  if (!stack) return;
+  camera.getWorldDirection(raycasterDirection);
+  const position = player.position.clone();
+  position.y += 1.25;
+  position.addScaledVector(raycasterDirection, 0.75);
+  const drop = spawnItemDrop(stack.id, 1, 0, 0, 0, stack.durability, false);
+  if (!drop) return;
+  drop.mesh.position.copy(position);
+  drop.velocity.copy(raycasterDirection).multiplyScalar(4);
+  drop.velocity.y += 1.5;
+  drop.mergeOnGround = true;
+  if (state.mode !== 'creative') state.inventory.consumeSelected();
+  state.saveDirty = true;
+  refreshHotbar();
+  playSound('click');
+}
+
+function returnCursorItem() {
+  const cursor = state.inventory.cursor;
+  if (!cursor) return;
+  const leftover = state.inventory.addItem(cursor.id, cursor.count, cursor.durability);
+  if (leftover) {
+    spillItemStack(cursor.id, leftover, player.position.x, player.position.y, player.position.z, cursor.durability);
+    toast('背包已满，手持物品已掉落在身边', 'error');
+  }
+  state.inventory.cursor = null;
+  state.saveDirty = true;
+}
+
+function returnCraftItems() {
+  let spilled = false;
+  for (let index = 0; index < 9; index++) {
+    const stack = state.craftSlots[index];
+    if (!stack) continue;
+    const leftover = state.inventory.addItem(stack.id, stack.count, stack.durability);
+    if (leftover) {
+      spillItemStack(stack.id, leftover, player.position.x, player.position.y, player.position.z, stack.durability);
+      spilled = true;
+    }
+    state.craftSlots[index] = null;
+  }
+  returnCursorItem();
+  if (spilled) toast('背包空间不足，部分合成材料已掉落在身边', 'error');
+  state.saveDirty = true;
+}
+
+function setCraftSize(size) {
+  if (state.craftSize === size) return;
+  returnCraftItems();
+  state.craftSlots.fill(null);
+  state.craftSize = size;
+}
+
+function openQuestLog() {
+  if (!state.gameStarted || state.paused || !state.world) return;
+  state.modal = 'quest-log';
+  state.mining = false;
+  $('#quest-log-screen').classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+  const questState = state.world.quest;
+  const objective = getVillageQuestObjective(state.inventory, questState, [...state.furnaces.values()], state.world.findNearestVillage(player.position.x, player.position.z));
+  const requirementMarkup = objective.requirements.map((requirement) => {
+    const missing = Math.max(0, requirement.count - requirement.owned);
+    return `<span>${ITEMS[requirement.id]?.name || requirement.id} ${requirement.owned}/${requirement.count}${missing ? ` · 还差 ${missing}` : ' · 已齐'}</span>`;
+  }).join('');
+  $('#quest-current-objective').innerHTML = `
+    <div class="quest-current-heading"><span>当前目标 · ${objective.title}</span><b>${objective.label}</b></div>
+    <strong>${objective.next}</strong>
+    <div class="quest-objective-location">${objective.location}</div>
+    ${requirementMarkup ? `<div class="quest-objective-requirements">${requirementMarkup}</div>` : ''}`;
+  $('#quest-log-list').innerHTML = questState.log.map((entry) => `<div class="quest-log-entry"><span>第 ${entry.day} 天</span><p>${entry.text}</p></div>`).join('')
+    || '<div class="quest-log-entry"><p>暂时没有任务记录。</p></div>';
+}
+
+function findSafeStandingPoint(origin) {
+  const offsets = [[0, 0]];
+  for (let radius = 1; radius <= 2; radius++) {
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) === radius) offsets.push([dx, dz]);
+      }
+    }
+  }
+  for (const [dx, dz] of offsets) {
+    for (const dy of [0, 1, -1, 2]) {
+      const point = { x: origin.x + dx, y: origin.y + dy, z: origin.z + dz };
+      if (point.y < 1 || point.y >= WORLD_HEIGHT - 2) continue;
+      if (state.world.canPlayerFit(point.x, point.y, point.z)
+        && state.world.getBlock(Math.floor(point.x), Math.floor(point.y + 0.5), Math.floor(point.z)) !== BLOCK.WATER
+        && state.world.getBlock(Math.floor(point.x), Math.floor(point.y + 1.5), Math.floor(point.z)) !== BLOCK.WATER
+        && state.world.isSolid(Math.floor(point.x), Math.floor(point.y - 0.05), Math.floor(point.z))) return point;
+    }
+  }
+  return null;
+}
+
+function findBedRespawn() {
+  if (!state.respawn) return { point: null, reason: '已返回世界出生点' };
+  const saved = state.respawn;
+  state.world.updateChunks(new THREE.Vector3(saved.x, saved.y, saved.z), true);
+  const bedX = Math.floor(saved.x);
+  const bedY = Math.floor(saved.y - 1);
+  const bedZ = Math.floor(saved.z);
+  if (state.world.getBlock(bedX, bedY, bedZ) !== BLOCK.BED) {
+    state.respawn = null;
+    state.saveDirty = true;
+    return { point: null, reason: '床已消失，已返回世界出生点' };
+  }
+  const point = findSafeStandingPoint(saved);
+  return { point, reason: point ? '已返回床边重生点' : '床旁没有安全位置，已返回世界出生点' };
+}
+
+function dropMonsterLoot(entity) {
+  if (entity.ranged) {
+    spawnItemDrop('arrow', 1 + Math.floor(Math.random() * 2), entity.position.x, entity.position.y + 0.4, entity.position.z);
+    spawnItemDrop('string', Math.random() < 0.5 ? 1 : 0, entity.position.x, entity.position.y + 0.4, entity.position.z);
+  } else spawnItemDrop('rotten_flesh', Math.random() < 0.35 ? 2 : 1, entity.position.x, entity.position.y + 0.4, entity.position.z);
+  state.saveDirty = true;
+}
+
+function dropSheepLoot(entity) {
+  spawnItemDrop('raw_mutton', Math.random() < 0.35 ? 2 : 1, entity.position.x, entity.position.y + 0.4, entity.position.z);
+  if (!entity.sheared) spawnItemDrop('wool', 1, entity.position.x, entity.position.y + 0.4, entity.position.z);
+  spawnItemDrop('string', Math.random() < 0.35 ? 1 : 0, entity.position.x, entity.position.y + 0.4, entity.position.z);
+  state.saveDirty = true;
+}
+
+function shearSheep(entity) {
+  const wool = sheepManager.shear(entity);
+  if (!wool) {
+    toast('只有长毛的成年羊才能剪毛');
+    return;
+  }
+  const leftover = state.inventory.addItem('wool', wool);
+  if (leftover) spillItemStack('wool', leftover, player.position.x, player.position.y, player.position.z);
+  const stack = state.inventory.slots[state.inventory.selected];
+  stack.durability--;
+  if (stack.durability <= 0) {
+    state.inventory.slots[state.inventory.selected] = null;
+    toast('剪刀已损坏', 'error');
+  }
+  state.saveDirty = true;
+  refreshHotbar();
+  playSound('pickup');
+  toast(`剪下 ${wool} 份羊毛 · 羊会在约 3 分钟后重新长毛`);
+}
+
+function feedSheep(entity) {
+  const stack = state.inventory.slots[state.inventory.selected];
+  if (stack?.id !== 'wheat' || !sheepManager.feed(entity)) {
+    toast('手持小麦右键喂羊；两只成年羊相爱后会生出羊羔');
+    return false;
+  }
+  state.inventory.consumeSelected();
+  state.saveDirty = true;
+  refreshHotbar();
+  playSound('pickup');
+  toast('羊吃下了小麦；再喂一只成年羊即可繁殖');
+  return true;
+}
+
+function startBowCharge() {
+  if (state.inventory.heldItem()?.tool !== 'bow' || player.attackTimer > 0) return false;
+  if (state.mode === 'survival' && state.inventory.countItem('arrow') <= 0) {
+    toast('没有箭了，先用木棍、线、燧石和羽毛制作箭');
+    return true;
+  }
+  state.bowCharging = true;
+  state.bowCharge = 0;
+  state.mining = false;
+  return true;
+}
+
+function releaseBow() {
+  if (!state.bowCharging) return false;
+  state.bowCharging = false;
+  if (!state.gameStarted || state.paused || state.modal || state.survival.dead) return false;
+  const held = state.inventory.heldItem();
+  if (held?.tool !== 'bow') return false;
+  if (state.mode === 'survival' && state.inventory.countItem('arrow') <= 0) return false;
+  const charge = Math.max(0.15, state.bowCharge);
+  camera.getWorldDirection(raycasterDirection);
+  const origin = camera.position.clone().addScaledVector(raycasterDirection, 0.45);
+  arrowManager.shoot(origin, raycasterDirection, 'player', { damage: Math.round(3 + charge * 5), speed: 16 + charge * 14 });
+  if (state.mode === 'survival') {
+    state.inventory.removeItem('arrow', 1);
+    const stack = state.inventory.slots[state.inventory.selected];
+    stack.durability--;
+    if (stack.durability <= 0) {
+      state.inventory.slots[state.inventory.selected] = null;
+      toast('弓已损坏', 'error');
+    }
+  }
+  state.bowCharge = 0;
+  player.attackTimer = 0.45;
+  state.saveDirty = true;
+  refreshHotbar();
+  playSound('bow');
+  return true;
+}
+
+function attackMonster() {
+  if (player.attackTimer > 0 || state.survival.dead) return false;
+  camera.getWorldDirection(raycasterDirection);
+  const monsterTarget = monsterManager.raycast(camera.position, raycasterDirection);
+  const animalTarget = monsterTarget ? null : sheepManager.raycast(camera.position, raycasterDirection);
+  const target = monsterTarget || animalTarget;
+  if (!target) return false;
+  const held = state.inventory.heldItem();
+  const damage = state.mode === 'creative' ? 100 : held?.tool === 'sword' ? held.damage : 1;
+  player.attackTimer = held?.tool === 'sword' ? 0.42 : 0.55;
+  const manager = target.type === 'monster' ? monsterManager : sheepManager;
+  const result = manager.hit(target.entity, damage, player.position);
+  spawnParticles(target.entity.position.x, target.entity.position.y + 1, target.entity.position.z, target.type === 'monster' ? '#78965c' : '#e8e4d8', 8);
+  playSound('break');
+  if (state.mode === 'survival' && held?.type === 'tool' && target.type === 'monster') {
+    const stack = state.inventory.slots[state.inventory.selected];
+    stack.durability--;
+    if (stack.durability <= 0) {
+      state.inventory.slots[state.inventory.selected] = null;
+      toast(`${held.name}已损坏`, 'error');
+    }
+    refreshHotbar();
+  }
+  if (result.died) toast(target.type === 'monster' ? `${MONSTER.name}已击败 · 掉落腐肉` : '羊已倒下 · 掉落生羊肉与羊毛');
+  updateTarget();
+  return result.applied > 0;
+}
+
+function activeShieldStack() {
+  const held = state.inventory.slots[state.inventory.selected];
+  if (held?.id === 'shield') return held;
+  return state.inventory.offhand?.id === 'shield' ? state.inventory.offhand : null;
+}
+
+function damageShield() {
+  const shield = activeShieldStack();
+  if (!shield) return;
+  shield.durability--;
+  if (shield.durability <= 0) {
+    if (state.inventory.slots[state.inventory.selected] === shield) state.inventory.slots[state.inventory.selected] = null;
+    else state.inventory.offhand = null;
+    toast('盾牌已损坏', 'error');
+  }
+  refreshHotbar();
+}
+
+function hurtPlayer(amount, reason, source = null) {
+  if (state.mode !== 'survival' || state.survival.dead) return { applied: 0, died: false };
+  if (state.shieldBlocking && activeShieldStack() && source) {
+    camera.getWorldDirection(raycasterDirection);
+    raycasterDirection.y = 0;
+    raycasterDirection.normalize();
+    const incoming = source.clone().sub(player.position);
+    incoming.y = 0;
+    if (incoming.lengthSq() > 0 && incoming.normalize().dot(raycasterDirection) > 0.25) {
+      damageShield();
+      state.saveDirty = true;
+      playSound('click');
+      toast('盾牌格挡了攻击');
+      return { applied: 0, died: false };
+    }
+  }
+  const defense = state.inventory.armorDefense();
+  const result = damageSurvival(state.survival, Math.max(0, amount - defense), { reason });
+  if (!result.applied) return result;
+  state.inventory.damageArmor();
+  state.saveDirty = true;
+  spawnParticles(player.position.x, player.position.y + 0.9, player.position.z, '#c75b4d', 6);
+  playSound('break');
+  toast(`${reason} · -${result.applied} 生命`, 'error');
+  if (result.died) killPlayer(reason);
+  return result;
+}
+
+function killPlayer(reason = '你倒在了荒野中') {
+  if (state.modal === 'death' || state.mode !== 'survival') return;
+  state.survival.dead = true;
+  state.survival.deathReason = reason;
+  state.survival.deaths++;
+  state.deathLocation = { x: player.position.x, y: player.position.y, z: player.position.z };
+  const stacks = [...state.inventory.slots, state.inventory.offhand, ...state.inventory.armor, state.inventory.cursor, ...state.craftSlots].filter(Boolean);
+  stacks.forEach((stack, index) => {
+    const drop = spawnItemDrop(stack.id, stack.count, player.position.x, player.position.y, player.position.z, stack.durability, false);
+    if (!drop) return;
+    const angle = index * 2.399;
+    drop.velocity.set(Math.cos(angle) * 1.8, 2.5 + (index % 3) * 0.35, Math.sin(angle) * 1.8);
+    drop.delay = 1.5;
+  });
+  state.inventory.clearForRespawn();
+  state.craftSlots.fill(null);
+  state.mining = false;
+  state.bowCharging = false;
+  state.shieldBlocking = false;
+  state.modal = 'death';
+  state.paused = false;
+  ['inventory-screen', 'trade-screen', 'quest-log-screen', 'help-screen', 'pause-screen'].forEach((id) => $(`#${id}`).classList.add('hidden'));
+  ui.death.classList.remove('hidden');
+  $('#death-reason').textContent = reason;
+  $('#death-respawn-info').textContent = `全部物品已掉落在 ${Math.floor(player.position.x)}, ${Math.floor(player.position.y)}, ${Math.floor(player.position.z)}。重生后可返回拾取。`;
+  if (document.pointerLockElement) document.exitPointerLock();
+  state.saveDirty = true;
+  refreshHotbar();
+  refreshHud();
+}
+
+function respawnPlayer() {
+  if (!state.world || !state.survival.dead) return;
+  const result = state.respawn ? findBedRespawn() : { point: null, reason: '已返回安全出生点' };
+  const point = result.point || findSafeStandingPoint(state.world.getSpawn()) || state.world.getSpawn();
+  player.position.set(point.x, point.y, point.z);
+  player.velocityY = 0;
+  player.grounded = false;
+  player.peakY = -Infinity;
+  player.attackTimer = 0;
+  state.survival = createSurvivalState({ deaths: state.survival.deaths });
+  state.paused = false;
+  state.modal = null;
+  state.target = null;
+  ui.death.classList.add('hidden');
+  state.world.updateChunks(player.position, true);
+  refreshHotbar();
+  refreshHud();
+  requestPointerLock();
+  toast(`${result.reason} · 返回死亡地点可拾取掉落`);
+}
+
+function returnToRespawn() {
+  if (!state.world) return;
+  const result = state.respawn ? findBedRespawn() : { point: null, reason: '已返回世界出生点' };
+  const point = result.point || findSafeStandingPoint(state.world.getSpawn()) || state.world.getSpawn();
+  player.position.set(point.x, point.y, point.z);
+  player.velocityY = 0;
+  player.grounded = false;
+  player.peakY = -Infinity;
+  state.paused = false;
+  state.modal = null;
+  ui.pause.classList.add('hidden');
+  ui.death.classList.add('hidden');
+  state.world.updateChunks(player.position, true);
+  refreshHud();
+  requestPointerLock();
+  toast(result.reason);
+}
+
+function openInventory(size = 2) {
+  if (!state.gameStarted || state.paused) return;
+  if (!size && state.target && BLOCKS[state.target.id]?.interactive) size = 3;
+  setCraftSize(size || 2);
+  state.modal = 'inventory';
+  state.mining = false;
+  ui.pointerLockRetry.classList.add('hidden');
+  ui.inventory.classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+  renderInventory();
+}
+
+function openFurnace(x, y, z) {
+  if (!state.gameStarted || state.paused) return;
+  const key = `${x},${y},${z}`;
+  if (!state.furnaces.has(key)) state.furnaces.set(key, createFurnaceState());
+  state.activeFurnaceKey = key;
+  state.activeFurnace = state.furnaces.get(key);
+  state.modal = 'furnace';
+  state.mining = false;
+  ui.inventory.classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+  renderInventory();
+}
+
+function openChest(x, y, z, forceStorage = false) {
+  if (!state.gameStarted || state.paused) return;
+  const key = chestKeyForBlock(x, y, z);
+  if (key === 'public:warehouse' && !forceStorage) {
+    openWarehouseOrderBoard();
+    return;
+  }
+  if (!state.chests.has(key)) state.chests.set(key, Array(27).fill(null));
+  state.activeChestKey = key;
+  state.modal = 'chest';
+  state.activeTraderKey = null;
+  state.mining = false;
+  ui.trade.classList.add('hidden');
+  ui.inventory.classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+  renderInventory();
+}
+
+function activeTradeState() {
+  return state.activeTraderKey ? state.world?.villagerStates.get(state.activeTraderKey) : null;
+}
+
+function openTrade(key) {
+  if (!state.gameStarted || state.paused || !state.world?.villagerStates.has(key)) return;
+  state.activeTraderKey = key;
+  state.modal = 'trade';
+  state.mining = false;
+  ui.trade.classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+  renderTrade();
+}
+
+function tradeItemMarkup(id, count) {
+  return `<div class="trade-item"><img src="${getItemIcon(id)}" alt=""><span>${count}</span></div>`;
+}
+
+const WAREHOUSE_COMMISSIONS = [
+  { id: 'cobblestone', input: 'cobblestone', inputCount: 12, output: 'emerald', outputCount: 1 },
+  { id: 'planks', input: 'planks', inputCount: 16, output: 'iron_ingot', outputCount: 1 },
+];
+
+function warehouseFacility() {
+  return state.world?.quest?.quests?.[REBUILD_QUEST_ID]?.worldChanges?.facility;
+}
+
+function openWarehouseOrderBoard() {
+  const facility = warehouseFacility();
+  if (!state.gameStarted || state.paused || facility?.type !== 'warehouse' || !facility.repaired) return;
+  state.activeTraderKey = null;
+  state.activeChestKey = null;
+  state.modal = 'warehouse';
+  state.mining = false;
+  ui.trade.classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+  renderWarehouseOrderBoard();
+}
+
+function renderWarehouseOrderBoard() {
+  const facility = warehouseFacility();
+  if (facility?.type !== 'warehouse' || !facility.repaired) return;
+  const emeralds = state.inventory.countItem('emerald');
+  const order = getWarehouseIronPickaxeOrder(facility);
+  const orderStatus = getWarehouseIronPickaxeOrderStatus(state.inventory, facility);
+  const canOrder = orderStatus.ok;
+  $('#trade-title').textContent = '仓库订单牌';
+  $('#trade-level').textContent = '公共设施 · 长期有效';
+  $('#trade-profession').textContent = '仓库';
+  $('#trade-profession-icon').textContent = '仓';
+  $('#trade-profession-icon').style.color = '#d4b86a';
+  $('#trade-description').textContent = '在这里交付物资委托、订购铁镐，或打开公共仓库。所有订单与村庄进度共享。';
+  document.querySelector('.trade-summary .eyebrow').textContent = '村庄设施';
+  document.querySelector('.trade-level-block > span').textContent = '物资委托';
+  $('#trade-xp').textContent = `已完成 ${facility.commissionsCompleted || 0} 次`;
+  $('#trade-xp-bar').style.width = '100%';
+  const tips = document.querySelectorAll('.trade-tip');
+  tips[0].querySelector('b').textContent = '订单提示';
+  tips[0].querySelector('span').textContent = '完成一次委托后开放铁镐订购；首次 4 颗绿宝石，之后每把 8 颗，可重复补购。';
+  tips[1].querySelector('b').textContent = '公共储物';
+  tips[1].querySelector('span').textContent = '点击下方按钮打开仓库箱子；箱子内容与订单进度都会随世界保存。';
+  $('#village-quest').innerHTML = `<div class="section-label"><span>仓库订单牌</span><small>中央箱子交互</small></div><div class="quest-card"><div class="quest-copy"><strong>物资与装备订单</strong><p>${order ? `本次铁镐需要 ${order.cost} 颗绿宝石，${emeralds >= order.cost ? '绿宝石已齐' : `还差 ${order.cost - emeralds} 颗绿宝石`}。` : '先完成一次物资委托，即可开放铁镐订购。'}</p></div><button data-open-public-warehouse>打开公共仓库</button></div>`;
+  const commissionButtons = WAREHOUSE_COMMISSIONS.map((commission) => {
+    const owned = state.inventory.countItem(commission.input);
+    const available = owned >= commission.inputCount && state.inventory.canAddItem(commission.output, commission.outputCount);
+    return `<button data-commission="${commission.id}"${available ? '' : ' disabled'}>${ITEMS[commission.input].name} ×${commission.inputCount} → ${ITEMS[commission.output].name} ×${commission.outputCount}<small>持有 ${owned} / ${commission.inputCount}</small></button>`;
+  }).join('');
+  const orderButton = order ? `<button data-warehouse-order${canOrder ? '' : ' disabled'}>绿宝石 ×${order.cost} → 铁镐<small>${canOrder ? '可以订购' : orderStatus.label}</small></button>` : '<button disabled>铁镐订购未开放<small>完成一次物资委托后解锁</small></button>';
+  ui.tradeOffers.innerHTML = `<div class="warehouse-commissions warehouse-order-board"><span>物资委托</span>${commissionButtons}<span>装备订单</span>${orderButton}</div>`;
+  $('#trade-emerald-count').textContent = `绿宝石 ×${emeralds}`;
+  ui.tradeInventory.innerHTML = state.inventory.slots.map((stack, index) => slotMarkup(stack, { container: 'inventory', index, number: index < 9 })).join('');
+  const cursor = state.inventory.cursor;
+  $('#trade-cursor > div').innerHTML = cursor ? `<img src="${getItemIcon(cursor.id)}" alt="" /><span class="slot-count">${cursor.count}</span>` : '';
+  $('#trade-cursor > span').textContent = cursor ? ITEMS[cursor.id].name : '手持';
+}
+
+function renderVillageQuest() {
+  const questState = state.world?.quest;
+  const active = getActiveQuest(questState);
+  if (!questState || !active) {
+    const facility = questState?.quests?.[REBUILD_QUEST_ID]?.worldChanges?.facility;
+    const warehouseOrder = facility?.type === 'warehouse' ? getWarehouseIronPickaxeOrder(facility) : null;
+    const canOrder = facility?.type === 'warehouse' && getWarehouseIronPickaxeOrderStatus(state.inventory, facility).ok;
+    const commissions = facility?.type === 'warehouse' ? `<div class="warehouse-commissions"><span>物资委托</span>${WAREHOUSE_COMMISSIONS.map((commission) => `<button data-commission="${commission.id}">${ITEMS[commission.input].name} ×${commission.inputCount} → ${ITEMS[commission.output].name} ×${commission.outputCount}</button>`).join('')}${warehouseOrder ? `<button data-warehouse-order${canOrder ? '' : ' disabled'}>绿宝石 ×${warehouseOrder.cost} → 铁镐</button>` : ''}</div>` : '';
+    const warehouseRoute = facility?.type === 'warehouse'
+      ? `<p class="warehouse-route">${warehouseOrder ? `右键仓库中央箱子打开订单牌，本次 ${warehouseOrder.cost} 颗绿宝石，之后每把 8 颗绿宝石。` : '右键仓库中央箱子打开订单牌；完成一次物资委托后开放铁镐订购。'}</p>`
+      : '';
+    $('#village-quest').innerHTML = facility ? `
+      <div class="section-label"><span>第一章 · 村庄复兴</span><small>已完成</small></div>
+      <div class="quest-card"><div class="quest-copy"><strong>${facility.type === 'blacksmith' ? '铁匠铺' : '仓库'}已经恢复运转</strong><p>${facility.type === 'blacksmith' ? '铁质装备配方已解锁，右键铁砧可把石制工具改造成铁制工具。' : '公共仓库与物资委托已开放，随时可以回来存取和交换材料。'}</p>${warehouseRoute}</div><button disabled>第一章完成</button></div>${commissions}` : '';
+    return;
+  }
+  const { entry, definition } = active;
+  const status = getVillageQuestStatus(state.inventory, questState, [...state.furnaces.values()]);
+  const requirements = status.requirements.map(({ id, count, owned }) => `<span class="${owned >= count ? 'met' : ''}"><img src="${getItemIcon(id)}" alt="">${ITEMS[id].name} <b>${owned} / ${count}</b></span>`).join('');
+  let copy = definition.summary;
+  let action = '<button data-quest="accept">接受委托</button>';
+  if (entry.id === VILLAGE_QUEST.id && entry.phase === 'active') {
+    copy = status.ok ? '材料齐了！交付后村民会打通矿道。请先制作石镐，木镐无法采下铁矿。' : '矿道入口已标记。凑齐材料后回来交付；下矿前请准备一把石镐。';
+    action = `<button data-quest="complete"${status.ok ? '' : ' disabled'}>${status.label}</button>`;
+  } else if (entry.id === VILLAGE_QUEST.id && entry.phase === 'mining') {
+    copy = '矿道已经打通。沿 HUD 方向进入矿洞，用石镐采下后墙的铁矿。';
+    const existingIron = state.inventory.countItem('iron_ingot') > 0;
+    action = `<button disabled>采集中</button>${existingIron ? '<button data-quest="use-existing-iron">使用已有铁锭</button>' : ''}`;
+  } else if (entry.id === VILLAGE_QUEST.id && entry.phase === 'smelting') {
+    copy = '已获得铁矿。把铁矿和煤炭或木炭放入熔炉，炼出第一块铁锭。';
+    const existingIron = state.inventory.countItem('iron_ingot') > 0;
+    action = `<button disabled>熔炼中</button>${existingIron ? '<button data-quest="use-existing-iron">使用已有铁锭</button>' : ''}`;
+  } else if (entry.id === REBUILD_QUEST_ID && entry.phase === 'choice') {
+    copy = '第一块铁锭已经炼成！选择一项重建。另一项会留到下一章，选择后不能更改。';
+    action = `<button data-quest="choose-blacksmith">重建铁匠铺</button><button data-quest="choose-warehouse">重建仓库</button>`;
+  } else if (entry.id === REBUILD_QUEST_ID && entry.phase === 'active') {
+    const option = REBUILD_OPTIONS[entry.choice];
+    copy = `${option.description} 施工范围已用绿框标出；如果框内有你的建筑，请先移走再交付。`;
+    action = `<button data-quest="complete"${status.ok ? '' : ' disabled'}>${status.label}</button>`;
+  }
+  $('#village-quest').innerHTML = `
+    <div class="section-label"><span>${definition.chapter} · ${definition.title}</span><small>${entry.phase === 'completed' ? '已完成' : '进行中'}</small></div>
+    <div class="quest-card">
+      <div class="quest-copy"><strong>${entry.id === VILLAGE_QUEST.id ? '修好矿道并炼出第一块铁' : optionTitle(entry)}</strong><p>${copy}</p>
+        <div class="quest-requirements">${requirements}</div>
+      </div>
+      <div class="quest-actions">${action}</div>
+    </div>`;
+}
+
+function optionTitle(entry) {
+  return entry.id === REBUILD_QUEST_ID && entry.choice ? REBUILD_OPTIONS[entry.choice].name : '选择村庄重建方向';
+}
+
+function executeVillageQuest(action) {
+  const questState = state.world?.quest;
+  const village = state.world?.findNearestVillage(player.position.x, player.position.z);
+  const questVillage = getVillageQuestVillage(questState, village);
+  if (!questState || (action === 'accept' ? !village : !questVillage)) return;
+  if (action === 'accept') {
+    const mine = state.world.prepareVillageMine(village);
+    if (mine?.conflict) { toast('施工区有你的方块，已保留原建筑；请移走冲突方块后重试', 'error'); return; }
+    if (!mine || !acceptVillageQuest(questState, village, state.day).ok) return;
+    toast(`已接取“${VILLAGE_QUEST.title}”，入口已标记在村庄东侧`);
+  } else if (action === 'choose-blacksmith' || action === 'choose-warehouse') {
+    const choice = action === 'choose-blacksmith' ? 'blacksmith' : 'warehouse';
+    const result = chooseVillageRebuild(questState, choice, state.day);
+    if (!result.ok) { toast(result.reason, 'error'); return; }
+    const facility = state.world.prepareVillageFacility(questVillage, choice);
+    if (!facility) { toast('没有找到合适的施工位置', 'error'); return; }
+    toast(`已选择“${REBUILD_OPTIONS[choice].name}”，绿框标出了施工范围`);
+  } else if (action === 'complete') {
+    const active = getActiveQuest(questState);
+    const status = getVillageQuestStatus(state.inventory, questState, [...state.furnaces.values()]);
+    if (!status.ok) { toast(status.reason, 'error'); return; }
+    if (active.entry.id === VILLAGE_QUEST.id) {
+      const mine = state.world.repairVillageMine(questVillage);
+      if (mine?.conflict) { toast('矿道施工区有你的方块，红框已标出冲突位置；材料未扣除，请移走后重试', 'error'); return; }
+      if (mine?.routeBlocked) { toast('矿道通道未能满足玩家通行尺寸，材料未扣除', 'error'); return; }
+      if (!mine || !completeVillageQuest(state.inventory, questState, state.day).ok) { toast('委托交付失败', 'error'); return; }
+      toast('矿道已修复！请带石镐沿 HUD 方向下矿');
+    } else {
+      const facility = state.world.repairVillageFacility(questVillage);
+      if (facility?.conflict) { toast('施工区有你的建筑，红框已标出冲突位置；材料未扣除，请移走后重试', 'error'); return; }
+      if (facility?.routeBlocked) { toast('施工位置无法保证出入通畅，材料未扣除', 'error'); return; }
+      if (!facility || !completeVillageQuest(state.inventory, questState, state.day).ok) { toast('重建失败', 'error'); return; }
+      toast(`${REBUILD_OPTIONS[facility.type].name}已完成，村庄恢复了新的能力`);
+    }
+  } else if (action === 'use-existing-iron') {
+    const result = useExistingIronIngot(state.inventory, questState, state.day);
+    if (!result.ok) { toast(result.reason, 'error'); return; }
+    toast('已使用背包中的铁锭，回村庄选择重建方向');
+  } else return;
+  state.saveDirty = true;
+  playSound('pickup');
+  renderTrade();
+  refreshHotbar();
+  refreshHud();
+}
+
+function notifyVillageQuestEvent(event) {
+  const questState = state.world?.quest;
+  if (!questState || !advanceVillageQuest(questState, state.day, event)) return;
+  if (event === 'iron_ore_picked_up') questState.quests[VILLAGE_QUEST.id].worldChanges.mine.oreRecovered = true;
+  state.saveDirty = true;
+  toast(event === 'iron_ore_picked_up' ? '已拾取铁矿：把铁矿和燃料放入熔炉' : '第一块铁锭已炼成！回村庄选择重建方向');
+  if (state.modal === 'trade') renderTrade();
+  refreshHud();
+}
+
+function renderTrade() {
+  const tradeState = activeTradeState();
+  if (!tradeState) return;
+  const profession = VILLAGER_PROFESSIONS[tradeState.profession];
+  const offers = getVillagerOffers(tradeState);
+  $('#trade-title').textContent = `与${profession.name}交易`;
+  $('#trade-level').textContent = `${TRADE_LEVEL_NAMES[tradeState.level - 1]} · 等级 ${tradeState.level}`;
+  $('#trade-profession').textContent = profession.name;
+  $('#trade-profession-icon').textContent = profession.name.slice(0, 1);
+  $('#trade-profession-icon').style.color = profession.color;
+  $('#trade-description').textContent = profession.description;
+  document.querySelector('.trade-summary .eyebrow').textContent = '村民职业';
+  document.querySelector('.trade-level-block > span').textContent = '交易经验';
+  const tradeTips = document.querySelectorAll('.trade-tip');
+  tradeTips[0].querySelector('b').textContent = '交易提示';
+  tradeTips[0].querySelector('span').textContent = '与村民交易会增加经验并解锁高级报价。每天早晨库存自动补满。';
+  tradeTips[1].querySelector('b').textContent = '获取绿宝石';
+  tradeTips[1].querySelector('span').textContent = '向村民出售小麦、煤炭、圆石或沙子，也可以开采深层绿宝石矿石。';
+  renderVillageQuest();
+  const nextXp = TRADE_LEVEL_XP[tradeState.level] ?? tradeState.xp;
+  const previousXp = TRADE_LEVEL_XP[tradeState.level - 1];
+  $('#trade-xp').textContent = tradeState.level >= 5 ? `${tradeState.xp} · 已满级` : `${tradeState.xp} / ${nextXp}`;
+  $('#trade-xp-bar').style.width = `${tradeState.level >= 5 ? 100 : clamp((tradeState.xp - previousXp) / (nextXp - previousXp) * 100, 0, 100)}%`;
+  $('#trade-emerald-count').textContent = `绿宝石 ×${state.inventory.countItem('emerald')}`;
+  ui.tradeOffers.innerHTML = offers.map((offer, index) => {
+    const status = getTradeStatus(state.inventory, tradeState, index, state.day);
+    const locked = tradeState.level < offer.level;
+    const available = status.ok;
+    const direction = offer.output.id === 'emerald' ? '出售' : '购买';
+    return `<button class="trade-offer${locked ? ' locked' : ''}${!available && !locked ? ' unavailable' : ''}" data-trade="${index}" aria-disabled="${!available}">
+      ${tradeItemMarkup(offer.input.id, offer.input.count)}
+      <span class="trade-arrow">→</span>
+      ${tradeItemMarkup(offer.output.id, offer.output.count)}
+      <span class="trade-offer-copy"><strong>${direction} ${ITEMS[offer.output.id].name}</strong><small>库存 ${tradeState.stock[index]} / ${offer.stock} · ${offer.level} 级报价</small></span>
+      <span class="trade-status">${status.label}</span>
+    </button>`;
+  }).join('');
+  ui.tradeInventory.innerHTML = state.inventory.slots.map((stack, index) => slotMarkup(stack, { container: 'inventory', index, number: index < 9 })).join('');
+  const cursor = state.inventory.cursor;
+  $('#trade-cursor > div').innerHTML = cursor ? `<img src="${getItemIcon(cursor.id)}" alt="" /><span class="slot-count">${cursor.count}</span>` : '';
+  $('#trade-cursor > span').textContent = cursor ? ITEMS[cursor.id].name : '手持';
+}
+
+function executeTrade(index) {
+  const tradeState = activeTradeState();
+  if (!tradeState) return;
+  const previousLevel = tradeState.level;
+  const result = executeVillagerTrade(state.inventory, tradeState, index, state.day);
+  if (!result.ok) {
+    toast(result.reason, 'error');
+    playSound('error');
+    return;
+  }
+  state.saveDirty = true;
+  playSound('pickup');
+  if (tradeState.level > previousLevel) toast(`村民升至${TRADE_LEVEL_NAMES[tradeState.level - 1]}，解锁新报价`);
+  else toast('交易成功');
+  renderTrade();
+  refreshHotbar();
+}
+
+function executeWarehouseCommission(id) {
+  const commission = WAREHOUSE_COMMISSIONS.find((entry) => entry.id === id);
+  const facility = state.world?.quest?.quests?.[REBUILD_QUEST_ID]?.worldChanges?.facility;
+  if (!commission || facility?.type !== 'warehouse' || !facility.repaired
+    || !state.inventory.exchangeItems(commission.input, commission.inputCount, commission.output, commission.outputCount)) {
+    toast('材料不足或背包空间不足', 'error');
+    return;
+  }
+  facility.commissionsCompleted = (facility.commissionsCompleted || 0) + 1;
+  if (facility.commissionsCompleted === 1) addQuestLog(state.world.quest, '仓库物资委托已完成。仓库已开放铁镐订购，可花 4 颗绿宝石购买，之后每把 8 颗绿宝石。', state.day);
+  state.saveDirty = true;
+  playSound('pickup');
+  toast(facility.commissionsCompleted === 1 ? '委托完成：仓库已开放铁镐订购' : '物资委托完成');
+  if (state.modal === 'warehouse') renderWarehouseOrderBoard();
+  else renderTrade();
+  refreshHotbar();
+}
+
+function executeWarehouseOrder() {
+  const facility = state.world?.quest?.quests?.[REBUILD_QUEST_ID]?.worldChanges?.facility;
+  if (!facility) return;
+  const result = executeWarehouseIronPickaxeOrder(state.inventory, facility);
+  if (!result.ok) {
+    toast(result.reason, 'error');
+    playSound('error');
+    return;
+  }
+  state.saveDirty = true;
+  playSound('pickup');
+  toast(result.cost === 4 ? '仓库已交付铁镐，之后补购价格为 8 颗绿宝石' : '仓库已交付一把铁镐');
+  if (state.modal === 'warehouse') renderWarehouseOrderBoard();
+  else renderTrade();
+  refreshHotbar();
+}
+
+function handleTradeClick(event) {
+  const publicWarehouse = event.target.closest('[data-open-public-warehouse]');
+  if (publicWarehouse) {
+    const facility = warehouseFacility();
+    if (facility?.type === 'warehouse') openChest(facility.x, facility.y, facility.z, true);
+    return;
+  }
+  const questAction = event.target.closest('[data-quest]');
+  if (questAction && !questAction.disabled) {
+    executeVillageQuest(questAction.dataset.quest);
+    return;
+  }
+  const commission = event.target.closest('[data-commission]');
+  if (commission) {
+    executeWarehouseCommission(commission.dataset.commission);
+    return;
+  }
+  const warehouseOrder = event.target.closest('[data-warehouse-order]');
+  if (warehouseOrder && !warehouseOrder.disabled) {
+    executeWarehouseOrder();
+    return;
+  }
+  const offer = event.target.closest('[data-trade]');
+  if (offer) {
+    executeTrade(Number(offer.dataset.trade));
+    return;
+  }
+  const slot = event.target.closest('[data-container="inventory"]');
+  if (!slot) return;
+  transferSlot(state.inventory.slots, Number(slot.dataset.index), event.button === 2);
+  if (state.modal === 'warehouse') renderWarehouseOrderBoard();
+  else renderTrade();
+  refreshHotbar();
+}
+
+function closeModal() {
+  if (!state.modal || state.survival.dead) return;
+  if (state.modal === 'quest-log') {
+    state.modal = null;
+    $('#quest-log-screen').classList.add('hidden');
+    setPointerLockFailed(state.pointerLockFailed);
+    requestPointerLock();
+    return;
+  }
+  if (state.modal === 'temporary-exit') {
+    state.modal = null;
+    ui.temporaryExit.classList.add('hidden');
+    ui.pause.classList.remove('hidden');
+    return;
+  }
+  if (state.modal === 'save-conflict') return closeSaveConflict();
+  if (state.modal === 'save-failure') return closeSaveFailure();
+  if (state.modal === 'inventory') returnCraftItems();
+  else returnCursorItem();
+  state.modal = null;
+  state.activeFurnace = null;
+  state.activeFurnaceKey = null;
+  state.activeChestKey = null;
+  state.activeTraderKey = null;
+  ui.inventory.classList.add('hidden');
+  ui.trade.classList.add('hidden');
+  refreshHotbar();
+  setPointerLockFailed(state.pointerLockFailed);
+  requestPointerLock();
+}
+
+function slotMarkup(stack, { container = '', index = 0, number = false, label = '', selected = false } = {}) {
+  const item = stack ? ITEMS[stack.id] : null;
+  const classes = `slot ${stack ? '' : 'empty'}${selected ? ' selected' : ''}`;
+  const attributes = `data-container="${container}" data-index="${index}" data-label="${label}"${item ? ` data-tooltip="${item.name}"` : ''}`;
+  const draggable = item && !container.endsWith('output') ? 'true' : 'false';
+  let content = '';
+  if (item) {
+    content += `<img src="${getItemIcon(item.id)}" alt="" draggable="false" />`;
+    if (stack.count > 1) content += `<span class="slot-count">${stack.count}</span>`;
+    if (['tool', 'armor'].includes(item.type) && stack.durability !== null) {
+      const ratio = clamp(stack.durability / item.durability, 0, 1);
+      content += `<span class="durability-track"><span style="width:${ratio * 100}%;background:${ratio < 0.25 ? '#e3816f' : '#d4e68b'}"></span></span>`;
+    }
+  }
+  if (number) content += `<span class="slot-number">${index + 1}</span>`;
+  let placement = '';
+  if (container === 'inventory') placement = `style="grid-column:${index % 9 + 1};grid-row:${Math.floor(index / 9) + 1}"`;
+  if (container === 'craft') placement = `style="grid-column:${index % state.craftSize + 1};grid-row:${Math.floor(index / state.craftSize) + 1}"`;
+  return `<button class="${classes}" ${attributes} draggable="${draggable}" ${placement} aria-label="${label || item?.name || '空槽位'}">${content}</button>`;
+}
+
+function updateOffhandView() {
+  const stack = state.inventory.offhand;
+  offhandView.visible = Boolean(stack) && state.gameStarted && !state.paused && !state.modal;
+  if (!stack) return;
+  if (!offhandTextureCache.has(stack.id)) {
+    const texture = new THREE.TextureLoader().load(getItemIcon(stack.id));
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.NearestFilter;
+    offhandTextureCache.set(stack.id, texture);
+  }
+  offhandView.material.map = offhandTextureCache.get(stack.id);
+  offhandView.material.needsUpdate = true;
+}
+
+function refreshHotbar() {
+  ui.hotbar.innerHTML = Array.from({ length: 9 }, (_, index) => slotMarkup(state.inventory.slots[index], {
+    container: 'hotbar',
+    index,
+    number: true,
+    selected: index === state.inventory.selected,
+  })).join('');
+  const held = state.inventory.heldItem();
+  $('#held-item-name').textContent = held?.name || '空手';
+  const offhand = state.inventory.offhand;
+  $('#offhand-hud').classList.toggle('hidden', !offhand);
+  $('#offhand-hud > div').innerHTML = offhand ? `<img src="${getItemIcon(offhand.id)}" alt="" /><span class="slot-count">${offhand.count}</span>` : '';
+  updateOffhandView();
+}
+
+function isRecipeUnlocked(recipe) {
+  if (!recipe?.unlock) return true;
+  const facility = state.world?.quest?.quests?.[REBUILD_QUEST_ID]?.worldChanges?.facility;
+  return facility?.type === recipe.unlock && facility.repaired;
+}
+
+function currentCraftResult() {
+  const recipe = matchRecipe(state.craftSlots.slice(0, state.craftSize * state.craftSize), state.craftSize);
+  return recipe && isRecipeUnlocked(recipe) ? recipe.result : null;
+}
+
+function renderInventory() {
+  const furnaceMode = state.modal === 'furnace';
+  const chestMode = state.modal === 'chest';
+  $('#inventory-title').textContent = furnaceMode ? '熔炉' : chestMode ? (state.activeChestKey === 'public:warehouse' ? '村庄公共仓库' : '箱子') : state.craftSize === 3 ? '工作台' : '背包';
+  $('#craft-context').textContent = furnaceMode ? '烧炼 · 燃料 · 产物' : chestMode ? '27 格储物 · 与世界一同保存' : `${state.craftSize === 3 ? '工作台' : '便携合成'} · ${state.craftSize} × ${state.craftSize}`;
+  $('#crafting-section').classList.toggle('hidden', furnaceMode || chestMode);
+  $('#furnace-section').classList.toggle('hidden', !furnaceMode);
+  $('#chest-section').classList.toggle('hidden', !chestMode);
+  ui.craftGrid.style.gridTemplateColumns = `repeat(${state.craftSize}, 50px)`;
+  ui.craftGrid.innerHTML = Array.from({ length: state.craftSize * state.craftSize }, (_, index) => slotMarkup(state.craftSlots[index], { container: 'craft', index })).join('');
+  const output = currentCraftResult();
+  ui.craftOutput.innerHTML = slotMarkup(output ? { id: output.id, count: output.count, durability: ITEMS[output.id].durability || null } : null, { container: 'craft-output', label: output ? `合成 ${ITEMS[output.id].name}` : '合成产物' });
+  if (chestMode) {
+    const chest = state.chests.get(state.activeChestKey) || Array(27).fill(null);
+    $('#chest-grid').innerHTML = chest.map((stack, index) => slotMarkup(stack, { container: 'chest', index })).join('');
+  }
+  ui.inventoryGrid.innerHTML = state.inventory.slots.map((stack, index) => slotMarkup(stack, { container: 'inventory', index, number: index < 9 })).join('');
+  ui.armorGrid.innerHTML = state.inventory.armor.map((stack, index) => slotMarkup(stack, { container: 'armor', index, label: ['头盔', '胸甲', '护腿', '靴子'][index] })).join('');
+  $('#offhand-slot').innerHTML = slotMarkup(state.inventory.offhand, { container: 'offhand', label: '副手' });
+  const cursor = state.inventory.cursor;
+  $('#cursor-item > div').innerHTML = cursor ? `<img src="${getItemIcon(cursor.id)}" alt="" /><span class="slot-count">${cursor.count}</span>` : '';
+  $('#cursor-item > span').textContent = cursor ? ITEMS[cursor.id].name : '手持';
+  const selectedStack = state.inventory.slots[state.inventory.selected];
+  const selectedFood = selectedStack && ITEMS[selectedStack.id]?.type === 'food' ? ITEMS[selectedStack.id] : null;
+  $('#eat-food-btn').disabled = !selectedFood || state.survival.dead || state.survival.hunger >= MAX_HUNGER || state.survival.eatCooldown > 0;
+  $('#eat-food-btn').textContent = selectedFood ? `食用${selectedFood.name}（F）` : '食用选中食物（F）';
+  const selected = RECIPES.find((recipe) => recipe.id === state.selectedRecipe) || RECIPES[0];
+  $('#selected-recipe-name').textContent = selected.name;
+  $('#fill-recipe-btn').textContent = state.mode === 'creative' ? '获取材料' : '自动填入配方';
+  if (furnaceMode) renderFurnace();
+  else renderRecipeBook();
+}
+
+function renderFurnace() {
+  const furnace = state.activeFurnace;
+  if (!furnace) return;
+  $('#furnace-input').innerHTML = slotMarkup(furnace.slots[0], { container: 'furnace', index: 0, label: '熔炉原料' });
+  $('#furnace-fuel').innerHTML = slotMarkup(furnace.slots[1], { container: 'furnace', index: 1, label: '熔炉燃料' });
+  $('#furnace-output').innerHTML = slotMarkup(furnace.slots[2], { container: 'furnace-output', index: 2, label: '熔炉产物' });
+  ui.recipeBook.innerHTML = `
+    <div class="section-label"><span>烧炼手册</span><small>熔炉会自动消耗燃料</small></div>
+    <div class="recipe-list">
+      ${Object.entries(SMELTING).map(([input, recipe]) => `
+        <div class="recipe-card">
+          <img src="${getItemIcon(input)}" alt="" />
+          <div><strong>${ITEMS[input].name} → ${ITEMS[recipe.result].name}</strong><small>烧炼时间 ${recipe.time} 秒</small></div>
+          <span>+1</span>
+        </div>`).join('')}
+    </div>
+    <div class="recipe-detail"><div class="recipe-detail-inner"><h3>可用燃料</h3>
+      ${['coal', 'charcoal', 'log', 'planks'].map((id) => `<div class="requirement-row"><span><img src="${getItemIcon(id)}" alt="">${ITEMS[id].name}</span><b>${ITEMS[id].fuel} 秒</b></div>`).join('')}
+      <p>铁矿石烧炼为铁锭，沙子烧炼为玻璃，原木烧炼为木炭。</p>
+    </div></div>`;
+  updateFurnaceProgress();
+}
+
+function updateFurnaceProgress() {
+  if (state.modal !== 'furnace' || !state.activeFurnace) return;
+  const furnace = state.activeFurnace;
+  $('#burn-progress').style.width = `${furnace.burnMax ? clamp(furnace.burn / furnace.burnMax, 0, 1) * 100 : 0}%`;
+  const input = furnace.slots[0];
+  const recipe = input ? SMELTING[input.id] : null;
+  $('#cook-progress').style.width = `${recipe ? clamp(furnace.progress / recipe.time, 0, 1) * 100 : 0}%`;
+}
+
+function tickFurnaceWithRefresh(furnace, delta) {
+  const refreshSlots = state.modal === 'furnace' && state.activeFurnace === furnace;
+  const previousCounts = refreshSlots ? furnace.slots.map((stack) => stack?.count || 0) : null;
+  const result = tickFurnace(furnace, delta);
+  if (refreshSlots && furnace.slots.some((stack, index) => (stack?.count || 0) !== previousCounts[index])) renderFurnace();
+  return result;
+}
+
+function renderRecipeBook() {
+  if (state.modal === 'furnace') return;
+  if (state.modal === 'chest') {
+    ui.recipeBook.innerHTML = `
+      <div class="section-label"><span>储物提示</span><small>27 格</small></div>
+      <div class="recipe-detail"><div class="recipe-detail-inner"><h3>世界储物</h3><p>左键点击可整组拿取或放下，右键可拿取一半、分放一个。箱子内容会随世界一起保存。</p><p>村庄仓库使用公共存储，所有村民交易窗口都能打开同一份储物。</p></div></div>`;
+    return;
+  }
+  if (state.mode === 'creative') {
+    ui.recipeBook.innerHTML = `
+      <div class="section-label"><span>创造方块</span><small>点击获取</small></div>
+      <div id="recipe-list" class="recipe-list">${renderCreativeCards(CREATIVE_BLOCKS)}</div>
+      <div class="section-label"><span>工具</span><small>锄头、镐、斧与锹</small></div>
+      <div class="recipe-list">${renderCreativeCards(CREATIVE_TOOLS)}</div>
+      <div class="section-label"><span>食物</span><small>面包可食用</small></div>
+      <div class="recipe-list">${renderCreativeCards(CREATIVE_CROPS)}</div>
+      <div class="section-label"><span>战斗与装备</span><small>武器与铁甲</small></div>
+      <div class="recipe-list">${renderCreativeCards(CREATIVE_EQUIPMENT)}</div>
+      <div class="recipe-detail"><div class="recipe-detail-inner"><h3>自由建造与种田</h3><p>创造模式中方块不会消耗，工具不会损坏。手持锄头开垦耕地，再播种小麦；幼苗会随时间成熟。按空格上升，按住 Shift 下降。</p></div></div>`;
+    return;
+  }
+  ui.recipeBook.innerHTML = `
+    <div class="section-label"><span>配方手册</span><small>${RECIPES.length} 个配方</small></div>
+    <div id="recipe-list" class="recipe-list">
+      ${RECIPES.map((recipe) => `<button class="recipe-card ${recipe.id === state.selectedRecipe ? 'active' : ''} ${recipe.size > state.craftSize || !isRecipeUnlocked(recipe) ? 'locked' : ''}" data-recipe="${recipe.id}"><img src="${getItemIcon(recipe.result.id)}" alt=""><div><strong>${recipe.name}</strong><small>${!isRecipeUnlocked(recipe) ? '需要重建铁匠铺' : recipe.size === 3 ? '需要工作台' : recipe.shapeless ? '无序合成' : `${recipe.size} × ${recipe.size} 合成`}</small></div><span>×${recipe.result.count}</span></button>`).join('')}
+    </div>
+    <div id="recipe-detail" class="recipe-detail"></div>`;
+  renderRecipeDetail();
+}
+
+function renderRecipeDetail() {
+  const detail = $('#recipe-detail');
+  if (!detail) return;
+  const recipe = RECIPES.find((entry) => entry.id === state.selectedRecipe) || RECIPES[0];
+  detail.innerHTML = `<div class="recipe-detail-inner"><h3>${recipe.name} · ×${recipe.result.count}</h3>
+    ${[...recipeRequirements(recipe)].map(([id, count]) => {
+      const owned = state.inventory.countItem(id);
+      return `<div class="requirement-row"><span><img src="${getItemIcon(id)}" alt="">${ITEMS[id].name}</span><b class="${owned < count ? 'missing' : ''}">${owned} / ${count}</b></div>`;
+    }).join('')}
+    <p>${!isRecipeUnlocked(recipe) ? '重建村庄铁匠铺后解锁此配方。' : recipe.size > state.craftSize ? '放置并右键点击工作台，以解锁 3 × 3 合成。' : canFitRecipe(state.inventory, recipe) ? '材料充足，点击“自动填入配方”开始合成。' : '继续探索并收集所需材料。'}</p>
+  </div>`;
+}
+
+function transferStack(getStack, setStack, rightClick = false, accepts = () => true) {
+  const stack = getStack();
+  const cursor = state.inventory.cursor;
+  if (cursor && !accepts(cursor)) {
+    toast('该物品不能放入这个槽位', 'error');
+    return;
+  }
+  if (rightClick) {
+    if (cursor) {
+      if (!stack) {
+        setStack({ ...cursor, count: 1 });
+        cursor.count--;
+      } else if (stack.id === cursor.id && stack.count < ITEMS[stack.id].maxStack) {
+        stack.count++;
+        cursor.count--;
+      }
+      if (cursor.count <= 0) state.inventory.cursor = null;
+    } else if (stack) {
+      const take = Math.ceil(stack.count / 2);
+      state.inventory.cursor = { ...stack, count: take };
+      stack.count -= take;
+      if (stack.count <= 0) setStack(null);
+    }
+    return;
+  }
+  if (!cursor && stack) {
+    state.inventory.cursor = stack;
+    setStack(null);
+  } else if (cursor && !stack) {
+    setStack(cursor);
+    state.inventory.cursor = null;
+  } else if (cursor && stack) {
+    if (cursor.id === stack.id) {
+      const transfer = Math.min(ITEMS[stack.id].maxStack - stack.count, cursor.count);
+      stack.count += transfer;
+      cursor.count -= transfer;
+      if (cursor.count <= 0) state.inventory.cursor = null;
+    } else {
+      setStack(cursor);
+      state.inventory.cursor = stack;
+    }
+  }
+}
+
+function transferSlot(array, index, rightClick = false) {
+  transferStack(() => array[index], (stack) => { array[index] = stack; }, rightClick);
+}
+
+function transferArmor(index, rightClick = false) {
+  transferStack(
+    () => state.inventory.armor[index],
+    (stack) => { state.inventory.armor[index] = stack; },
+    rightClick,
+    (item) => ITEMS[item.id]?.armorSlot === index,
+  );
+}
+
+function transferOffhand(rightClick = false) {
+  transferStack(() => state.inventory.offhand, (stack) => { state.inventory.offhand = stack; }, rightClick);
+}
+
+function takeCraftOutput(shift = false) {
+  const size = state.craftSize;
+  let recipe = matchRecipe(state.craftSlots.slice(0, size * size), size);
+  if (!recipe || !isRecipeUnlocked(recipe)) return;
+  const result = ITEMS[recipe.result.id];
+  if (state.inventory.cursor && (state.inventory.cursor.id !== result.id || state.inventory.cursor.count >= result.maxStack)) {
+    toast('手中的物品无法接收该产物', 'error');
+    return;
+  }
+  do {
+    const outputCount = recipe.result.count;
+    if ((state.inventory.cursor?.count || 0) + outputCount > result.maxStack) break;
+    if (state.inventory.cursor) state.inventory.cursor.count += outputCount;
+    else state.inventory.cursor = { id: result.id, count: outputCount, durability: ITEMS[result.id].durability || null };
+    const needed = recipeRequirements(recipe);
+    for (let index = 0; index < size * size; index++) {
+      const stack = state.craftSlots[index];
+      if (!stack || !needed.get(stack.id)) continue;
+      needed.set(stack.id, needed.get(stack.id) - 1);
+      stack.count--;
+      if (stack.count <= 0) state.craftSlots[index] = null;
+    }
+    recipe = matchRecipe(state.craftSlots.slice(0, size * size), size);
+    if (!shift) break;
+  } while (recipe);
+  playSound('click');
+  state.saveDirty = true;
+  renderInventory();
+}
+
+function fillSelectedRecipe() {
+  if (state.mode === 'creative') {
+    const id = state.selectedCreativeItem || state.selectedRecipe;
+    const amount = Math.min(64, ITEMS[id].maxStack);
+    const leftover = state.inventory.addItem(id, amount);
+    if (leftover) toast('背包空间不足', 'error');
+    else toast(`已获取 ${ITEMS[id].name} ×${amount}`);
+    renderInventory();
+    refreshHotbar();
+    return;
+  }
+  const recipe = RECIPES.find((entry) => entry.id === state.selectedRecipe);
+  if (!recipe || !isRecipeUnlocked(recipe)) return;
+  if (recipe.size > state.craftSize) {
+    toast('该配方需要 3 × 3 工作台', 'error');
+    return;
+  }
+  returnCraftItems();
+  if (!canFitRecipe(state.inventory, recipe)) {
+    toast('材料不足，请查看配方手册', 'error');
+    renderInventory();
+    return;
+  }
+  for (const [id, count] of recipeRequirements(recipe)) state.inventory.removeItem(id, count);
+  if (recipe.shapeless) {
+    let index = 0;
+    for (const [id, count] of recipeRequirements(recipe)) {
+      for (let n = 0; n < count; n++) state.craftSlots[index++] = { id, count: 1, durability: ITEMS[id].durability || null };
+    }
+  } else {
+    recipe.pattern.forEach((row, y) => {
+      [...row].forEach((symbol, x) => {
+        if (symbol === ' ') return;
+        const id = recipe.key[symbol];
+        state.craftSlots[y * state.craftSize + x] = { id, count: 1, durability: ITEMS[id].durability || null };
+      });
+    });
+  }
+  state.saveDirty = true;
+  renderInventory();
+  refreshHotbar();
+}
+
+function getSlotStack(container, index) {
+  if (container === 'inventory') return state.inventory.slots[index];
+  if (container === 'armor') return state.inventory.armor[index] || null;
+  if (container === 'offhand') return state.inventory.offhand;
+  if (container === 'craft') return state.craftSlots[index];
+  if (container === 'furnace') return state.activeFurnace?.slots[index] || null;
+  if (container === 'furnace-output') return state.activeFurnace?.slots[index] || null;
+  if (container === 'chest') return state.chests.get(state.activeChestKey)?.[index] || null;
+  return null;
+}
+
+function setSlotStack(container, index, stack) {
+  if (container === 'inventory') state.inventory.slots[index] = stack;
+  else if (container === 'armor') state.inventory.armor[index] = stack;
+  else if (container === 'offhand') state.inventory.offhand = stack;
+  else if (container === 'craft') state.craftSlots[index] = stack;
+  else if (container === 'furnace' || container === 'furnace-output') {
+    if (state.activeFurnace) state.activeFurnace.slots[index] = stack;
+  } else if (container === 'chest') {
+    const chest = state.chests.get(state.activeChestKey);
+    if (chest) chest[index] = stack;
+  }
+}
+
+function canPlaceStack(container, index, stack) {
+  if (!stack) return true;
+  if (container === 'furnace-output' || container === 'craft-output') return false;
+  if (container === 'armor') return ITEMS[stack.id]?.type === 'armor' && ITEMS[stack.id].armorSlot === index && stack.count === 1;
+  if (container === 'furnace') {
+    if (index === 0) return Boolean(SMELTING[stack.id]);
+    if (index === 1) return Boolean(ITEMS[stack.id]?.fuel);
+    return false;
+  }
+  return true;
+}
+
+function moveDraggedStack(source, target) {
+  if (!source || !target || (source.container === target.container && source.index === target.index)) return;
+  const stack = getSlotStack(source.container, source.index);
+  if (!stack) return;
+  if (!canPlaceStack(target.container, target.index, stack)) {
+    toast('这个槽位不能放入该物品', 'error');
+    return;
+  }
+  const targetStack = getSlotStack(target.container, target.index);
+  if (targetStack && targetStack.id !== stack.id && !canPlaceStack(source.container, source.index, targetStack)) {
+    toast('这个槽位不能放入该物品', 'error');
+    return;
+  }
+  if (targetStack?.id === stack.id) {
+    const transfer = Math.min(ITEMS[stack.id].maxStack - targetStack.count, stack.count);
+    targetStack.count += transfer;
+    stack.count -= transfer;
+    if (stack.count <= 0) setSlotStack(source.container, source.index, null);
+  } else {
+    setSlotStack(target.container, target.index, stack);
+    setSlotStack(source.container, source.index, targetStack);
+  }
+  state.saveDirty = true;
+}
+
+function handleDragStart(event) {
+  state.dragSource = null;
+  state.dragSnapshot = null;
+  const slot = event.target.closest('[data-container]');
+  if (!slot || slot.dataset.container.endsWith('output')) return;
+  if (state.inventory.cursor) {
+    event.preventDefault();
+    toast('请先放下手中物品再拖动');
+    return;
+  }
+  const source = { container: slot.dataset.container, index: Number(slot.dataset.index) };
+  const stack = getSlotStack(source.container, source.index);
+  if (!stack) return;
+  state.dragSource = source;
+  state.dragSnapshot = { ...stack };
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', `${source.container}:${source.index}`);
+  slot.classList.add('dragging');
+}
+
+function handleDragOver(event) {
+  const slot = event.target.closest('[data-container]');
+  if (!slot || slot.dataset.container.endsWith('output')) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+}
+
+function dragSourceChanged() {
+  if (!state.dragSource || !state.dragSnapshot) return false;
+  const current = getSlotStack(state.dragSource.container, state.dragSource.index);
+  return !current
+    || current.id !== state.dragSnapshot.id
+    || current.count !== state.dragSnapshot.count
+    || current.durability !== state.dragSnapshot.durability;
+}
+
+function clearDragSource() {
+  state.dragSource = null;
+  state.dragSnapshot = null;
+}
+
+function refreshDraggedSurface() {
+  renderInventory();
+  refreshHotbar();
+  if (state.modal === 'trade') renderTrade();
+  else if (state.modal === 'warehouse') renderWarehouseOrderBoard();
+}
+
+function dragSourceChangedMessage() {
+  if (state.dragSource?.container !== 'furnace' || !state.activeFurnace) return '拖拽来源已变化，请重新拖动';
+  if (state.dragSource.index === 1) return '燃料已点燃';
+  return state.activeFurnace.slots[2] ? '原料已烧炼，请到产物槽领取' : '原料烧炼中，请稍后到产物槽领取';
+}
+
+function handleDrop(event) {
+  const slot = event.target.closest('[data-container]');
+  if (!slot || !state.dragSource) return;
+  event.preventDefault();
+  if (dragSourceChanged()) {
+    const message = dragSourceChangedMessage();
+    clearDragSource();
+    toast(message, 'error');
+    refreshDraggedSurface();
+    return;
+  }
+  moveDraggedStack(state.dragSource, { container: slot.dataset.container, index: Number(slot.dataset.index) });
+  clearDragSource();
+  refreshDraggedSurface();
+}
+
+function handleDragEnd() {
+  if (state.dragSource && dragSourceChanged()) {
+    toast(dragSourceChangedMessage(), 'error');
+  }
+  clearDragSource();
+  $$('.slot.dragging').forEach((slot) => slot.classList.remove('dragging'));
+  refreshDraggedSurface();
+}
+
+function handleInventoryClick(event) {
+  const slot = event.target.closest('[data-container]');
+  if (!slot) return;
+  const container = slot.dataset.container;
+  const index = Number(slot.dataset.index);
+  if (container === 'craft-output') { takeCraftOutput(event.shiftKey); return; }
+  if (container === 'furnace-output') {
+    if (!state.inventory.cursor && state.activeFurnace?.slots[index]) {
+      state.inventory.cursor = state.activeFurnace.slots[index];
+      state.activeFurnace.slots[index] = null;
+      playSound('pickup');
+      renderInventory();
+    } else if (state.inventory.cursor) toast('请先放下手中的物品');
+    return;
+  }
+  if (container === 'inventory') transferSlot(state.inventory.slots, index, event.button === 2);
+  else if (container === 'offhand') transferOffhand(event.button === 2);
+  else if (container === 'armor') {
+    if (state.inventory.cursor && !canPlaceStack(container, index, state.inventory.cursor)) toast('这个装备槽只能放入对应部位的铁甲', 'error');
+    else transferArmor(index, event.button === 2);
+  }
+  else if (container === 'craft') transferSlot(state.craftSlots, index, event.button === 2);
+  else if (container === 'furnace' && state.activeFurnace) {
+    if (state.inventory.cursor && !canPlaceStack(container, index, state.inventory.cursor)) toast('这个槽位不能放入该物品', 'error');
+    else transferSlot(state.activeFurnace.slots, index, event.button === 2);
+  } else if (container === 'chest' && state.activeChestKey) transferSlot(state.chests.get(state.activeChestKey), index, event.button === 2);
+  state.saveDirty = true;
+  renderInventory();
+  refreshHotbar();
+}
+
+function handleRecipeClick(event) {
+  const creative = event.target.closest('[data-creative]');
+  if (creative) {
+    state.selectedCreativeItem = creative.dataset.creative;
+    const amount = Math.min(64, ITEMS[state.selectedCreativeItem].maxStack);
+    const leftover = state.inventory.addItem(state.selectedCreativeItem, amount);
+    if (leftover) toast('背包空间不足', 'error');
+    else toast(`已获取 ${ITEMS[state.selectedCreativeItem].name} ×${amount}`);
+    renderInventory();
+    refreshHotbar();
+    return;
+  }
+  const card = event.target.closest('[data-recipe]');
+  if (!card) return;
+  state.selectedRecipe = card.dataset.recipe;
+  $$('.recipe-card[data-recipe]').forEach((element) => element.classList.toggle('active', element === card));
+  $('#selected-recipe-name').textContent = RECIPES.find((recipe) => recipe.id === state.selectedRecipe).name;
+  renderRecipeDetail();
+}
+
+function serializeSave() {
+  return {
+    version: 3,
+    revision: state.saveRevision + 1,
+    baseRevision: state.saveRevision,
+    savedAt: new Date().toISOString(),
+    seed: state.seedLabel,
+    mode: state.mode,
+    world: state.world.encodeData(),
+    inventory: state.inventory.toJSON(),
+    survival: { ...state.survival },
+    deathLocation: state.deathLocation,
+    navigation: state.navigation,
+    animals: sheepManager.serialize(),
+    craftSlots: state.craftSlots,
+    craftSize: state.craftSize,
+    cursor: state.inventory.cursor,
+    drops: itemDrops.map((drop) => ({
+      id: drop.id,
+      count: drop.count,
+      durability: drop.durability,
+      position: { x: drop.mesh.position.x, y: drop.mesh.position.y, z: drop.mesh.position.z },
+      velocity: { x: drop.velocity.x, y: drop.velocity.y, z: drop.velocity.z },
+      age: drop.age,
+      delay: drop.delay,
+      grounded: drop.grounded,
+      mergeOnGround: drop.mergeOnGround === true,
+    })),
+    player: { position: { x: player.position.x, y: player.position.y, z: player.position.z }, yaw: player.yaw, pitch: player.pitch },
+    timeOfDay: state.timeOfDay,
+    day: state.day,
+    furnaces: [...state.furnaces.entries()].map(([key, furnace]) => [key, { ...furnace, slots: furnace.slots.map((stack) => stack ? { ...stack } : null) }]),
+    chests: [...state.chests.entries()].map(([key, slots]) => [key, slots.map((stack) => stack ? { ...stack } : null)]),
+    respawn: state.respawn,
+  };
+}
+
+function saveLocal(silent = false) {
+  if (!state.gameStarted || !state.world || state.savePending) return false;
+  state.lastSaveError = null;
+  const indicator = $('#save-indicator');
+  if (state.temporaryWorld && silent) {
+    indicator.querySelector('span').textContent = '临时游玩 · 未保存';
+    return false;
+  }
+  indicator.classList.add('saving');
+  indicator.querySelector('span').textContent = '正在保存';
+  state.savePending = true;
+  setSaveBusy(true);
+  state.saveQueue = state.saveQueue.then(async () => {
+    try {
+      const save = serializeSave();
+      if (state.activeWorldId) await saveWorld(localStorage, state.activeWorldId, save);
+      else state.activeWorldId = await createWorldSlot(localStorage, save);
+      state.saveRevision = save.revision;
+      state.temporaryWorld = false;
+      ui.temporaryExit.classList.add('hidden');
+      state.saveConflictNotified = false;
+      state.saveDirty = false;
+      indicator.querySelector('span').textContent = '已自动保存';
+      refreshSaveButton();
+      if (!silent) { toast('世界已保存到本地'); playSound('click'); }
+      return true;
+    } catch (error) {
+      const conflict = error instanceof WorldSaveConflictError;
+      const deleted = error instanceof WorldSaveDeletedError;
+      state.lastSaveError = conflict || deleted ? null : error.message;
+      indicator.querySelector('span').textContent = conflict ? '存档冲突 · 未覆盖' : deleted ? '世界已删除 · 未覆盖' : '保存失败';
+      if (conflict || deleted) {
+        if (!state.saveConflictNotified) {
+          toast(deleted ? '此世界已被删除；当前进度已保留，可从暂停菜单导出副本' : '另一标签页已保存较新进度；当前进度已保留，可从暂停菜单导出副本', 'error');
+          state.saveConflictNotified = true;
+        }
+        if (state.paused) showSaveConflict(deleted);
+      } else if (!silent) {
+        toast(`保存失败：${error.message}`, 'error');
+        ui.pause.classList.remove('hidden');
+      }
+      return false;
+    } finally {
+      state.savePending = false;
+      setSaveBusy(false);
+      setTimeout(() => indicator.classList.remove('saving'), 500);
+    }
+  });
+  return state.saveQueue;
+}
+
+function exportSave() {
+  if (!state.world) return;
+  const blob = new Blob([JSON.stringify(serializeSave())], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `方境-${state.seedLabel}-${new Date().toISOString().slice(0, 10)}.json`;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('世界存档已导出');
+}
+
+function readSaveFile(file) {
+  if (!file) return;
+  if (state.worldSwitchPending) {
+    ui.importFile.value = '';
+    return;
+  }
+  if (file.size > 20_000_000) {
+    ui.importFile.value = '';
+    toast('存档文件过大', 'error');
+    return;
+  }
+  state.worldSwitchPending = true;
+  setWorldSwitchBusy(true);
+  const reader = new FileReader();
+  reader.onload = async () => {
+    let world = null;
+    let session = 0;
+    try {
+      const save = JSON.parse(reader.result);
+      const validWorld = save.version === 1
+        ? typeof save.world === 'string'
+        : [2, 3].includes(save.version) && save.world?.version === save.version && Array.isArray(save.world.edits);
+      if (!save.seed || !validWorld) throw new Error('不是有效的方境存档');
+      world = createWorld(save.seed, save.mode, save);
+      session = state.worldSession;
+      try {
+        const snapshot = serializeSave();
+        const worldId = await createWorldSlot(localStorage, snapshot);
+        if (!isCurrentWorldSession(session, world)) return;
+        state.activeWorldId = worldId;
+        state.saveRevision = snapshot.revision;
+      } catch {
+        if (!isCurrentWorldSession(session, world)) return;
+        state.activeWorldId = null;
+        state.temporaryWorld = true;
+      }
+      enterWorld();
+      toast(state.temporaryWorld
+        ? '无法保存到本地，导入的世界已临时打开；请从暂停菜单导出副本'
+        : '世界存档已作为新世界导入', state.temporaryWorld ? 'error' : 'info');
+    } catch (error) {
+      toast(`导入失败：${error.message}`, 'error');
+    } finally {
+      state.worldSwitchPending = false;
+      refreshSaveButton();
+      setWorldSwitchBusy(false);
+    }
+  };
+  reader.onerror = () => {
+    state.worldSwitchPending = false;
+    refreshSaveButton();
+    setWorldSwitchBusy(false);
+    toast('无法读取存档文件', 'error');
+  };
+  reader.readAsText(file);
+  ui.importFile.value = '';
+}
+
+function loadWorldById(id) {
+  if (state.worldSwitchPending) return;
+  const entry = loadWorldLibrary(localStorage).worlds.find((world) => world.id === id);
+  const save = getWorldSave(localStorage, id);
+  if (!entry || !save) throw new Error('世界存档不存在或已损坏');
+  createWorld(save.seed || entry.seed, save.mode || entry.mode, save, false, id);
+  setLastPlayedWorld(localStorage, id);
+  enterWorld();
+}
+
+function refreshSaveButton() {
+  try {
+    const library = loadWorldLibrary(localStorage);
+    const worlds = library.worlds
+      .map((entry) => ({ entry, save: getWorldSave(localStorage, entry.id) }))
+      .filter((item) => item.save)
+      .sort((a, b) => String(b.entry.lastPlayedAt).localeCompare(String(a.entry.lastPlayedAt)));
+    ui.worldList.replaceChildren();
+    ui.worldCount.textContent = `${worlds.length} 个世界`;
+    if (!worlds.length) {
+      const empty = document.createElement('p');
+      empty.className = 'world-empty';
+      empty.textContent = '还没有本地世界，创建一个开始探索吧。';
+      ui.worldList.appendChild(empty);
+      setWorldSwitchBusy(state.worldSwitchPending);
+      return;
+    }
+    for (const { entry, save } of worlds) {
+      const row = document.createElement('div');
+      row.className = 'world-entry';
+      const load = document.createElement('button');
+      load.className = 'world-load';
+      load.dataset.worldId = entry.id;
+      const name = document.createElement('strong');
+      name.textContent = entry.name;
+      const details = document.createElement('span');
+      const date = new Date(save.savedAt || entry.savedAt);
+      const dateText = Number.isNaN(date.getTime()) ? '未知保存时间' : date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+      details.textContent = `种子 ${entry.seed} · ${entry.mode === 'creative' ? '创造' : '生存'} · 第 ${entry.day} 天 · ${dateText}`;
+      load.append(name, details);
+      const remove = document.createElement('button');
+      remove.className = 'world-delete';
+      remove.dataset.deleteWorldId = entry.id;
+      remove.textContent = '删除';
+      remove.setAttribute('aria-label', `删除世界 ${entry.name}`);
+      row.append(load, remove);
+      ui.worldList.appendChild(row);
+    }
+    setWorldSwitchBusy(state.worldSwitchPending);
+  } catch {
+    ui.worldList.replaceChildren();
+    ui.worldCount.textContent = '读取失败';
+    const message = document.createElement('p');
+    message.className = 'world-empty';
+    message.textContent = '本地世界列表无法读取，请检查浏览器存储权限。';
+    ui.worldList.appendChild(message);
+    setWorldSwitchBusy(state.worldSwitchPending);
+  }
+}
+
+function directionArrow(dx, dz) {
+  const bearing = Math.atan2(dx, -dz);
+  const relative = ((bearing + player.yaw) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+  const arrows = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
+  return arrows[Math.round(relative / (Math.PI / 4)) % 8];
+}
+
+function updateNavigation() {
+  const lines = [];
+  const describe = (label, point) => {
+    const dx = point.x - player.position.x;
+    const dz = point.z - player.position.z;
+    const dy = Math.round(point.y - player.position.y);
+    return `${label} ${Math.round(Math.hypot(dx, dz))}m ${directionArrow(dx, dz)} · ${Math.floor(point.x)}, ${Math.floor(point.y)}, ${Math.floor(point.z)}${dy ? ` (${dy > 0 ? '+' : ''}${dy}Y)` : ''}`;
+  };
+  if (state.navigation.death && state.deathLocation) lines.push(describe('死亡点', state.deathLocation));
+  if (state.navigation.bed && state.respawn) lines.push(describe('床位', state.respawn));
+  $('#navigation-info').textContent = lines.join(' · ');
+  for (const [key, id] of [['death', 'toggle-death-nav'], ['bed', 'toggle-bed-nav']]) {
+    $(`#${id}`).setAttribute('aria-pressed', String(state.navigation[key]));
+  }
+}
+
+function refreshHud() {
+  if (!state.world) return;
+  $('#coordinate-text').textContent = `${Math.floor(player.position.x)} / ${Math.floor(player.position.y)} / ${Math.floor(player.position.z)}`;
+  const survival = state.survival;
+  updateNavigation();
+  $('#survival-panel').classList.toggle('hidden', state.mode === 'creative');
+  $('#survival-panel').classList.toggle('low-health', survival.health <= 6 && !survival.dead);
+  [['health', survival.health, MAX_HEALTH], ['hunger', survival.hunger, MAX_HUNGER], ['oxygen', survival.oxygen, MAX_OXYGEN]].forEach(([name, value, max]) => {
+    $(`#${name}-fill`).style.width = `${clamp(value / max, 0, 1) * 100}%`;
+    $(`#${name}-text`).textContent = `${Math.ceil(value)} / ${max}`;
+  });
+  $('#oxygen-row').classList.toggle('hidden', survival.oxygen >= MAX_OXYGEN);
+  const village = state.world.findNearestVillage(player.position.x, player.position.z);
+  const villageInfo = $('#village-info');
+  const quest = state.world.quest;
+  const questInfo = $('#quest-info');
+  if (!village) villageInfo.textContent = '附近没有村庄';
+  else {
+    const dx = village.x - player.position.x;
+    const dz = village.z - player.position.z;
+    const distance = Math.hypot(dx, dz);
+    if (distance < 12) villageInfo.textContent = getActiveQuest(quest)?.entry.phase === 'available' ? '已到达村庄 · 右键村民接取委托' : '已到达村庄';
+    else villageInfo.textContent = `村庄 ${Math.round(distance)}m ${directionArrow(dx, dz)}`;
+  }
+  const activeQuest = getActiveQuest(quest);
+  const questVillage = getVillageQuestVillage(quest, village);
+  if (!activeQuest) {
+    questInfo.textContent = '第一章完成：村庄已经恢复运转，可自由探索与建设';
+  } else if (activeQuest.entry.id === VILLAGE_QUEST.id && activeQuest.entry.phase === 'available') {
+    questInfo.textContent = village && Math.hypot(village.x - player.position.x, village.z - player.position.z) < 12
+      ? '委托：右键村民，接取“修复村庄矿道”'
+      : '委托：跟随村庄方向，与村民交谈';
+  } else if (activeQuest.entry.id === VILLAGE_QUEST.id && activeQuest.entry.phase === 'active') {
+    if (!questVillage) questInfo.textContent = '矿道封闭 · 回村交付 8 圆石和 2 火把';
+    else {
+      const dx = questVillage.x - player.position.x;
+      const dz = questVillage.z - player.position.z;
+      const distance = Math.round(Math.hypot(dx, dz));
+      questInfo.textContent = `矿道封闭 · 回村交付 8 圆石和 2 火把 · ${distance}m ${directionArrow(dx, dz)}`;
+    }
+  } else if (activeQuest.entry.id === VILLAGE_QUEST.id && activeQuest.entry.phase === 'smelting') {
+    if (!questVillage) questInfo.textContent = '已采到铁矿 · 返回村庄寻找熔炉';
+    else {
+      const dx = questVillage.x - player.position.x;
+      const dz = questVillage.z - player.position.z;
+      const distance = Math.round(Math.hypot(dx, dz));
+      questInfo.textContent = `村庄 ${distance}m ${directionArrow(dx, dz)} · 返回熔炼铁矿`;
+    }
+  } else if (activeQuest.entry.id === REBUILD_QUEST_ID && activeQuest.entry.phase === 'choice') {
+    if (!questVillage) questInfo.textContent = '右键村民选择铁匠铺或仓库';
+    else {
+      const dx = questVillage.x - player.position.x;
+      const dz = questVillage.z - player.position.z;
+      questInfo.textContent = `村庄 ${Math.round(Math.hypot(dx, dz))}m ${directionArrow(dx, dz)} · 右键村民选择铁匠铺或仓库`;
+    }
+  } else if (activeQuest.entry.id === REBUILD_QUEST_ID) {
+    const status = getVillageQuestStatus(state.inventory, quest, [...state.furnaces.values()]);
+    const target = status.ok ? questVillage : activeQuest.entry.worldChanges.facility;
+    if (!target) {
+      questInfo.textContent = status.ok ? '材料已齐 · 回村找村民交付重建' : '材料未齐 · 寻找绿框工地并收集材料';
+    } else {
+      const dx = target.x - player.position.x;
+      const dz = target.z - player.position.z;
+      const distance = Math.round(Math.hypot(dx, dz));
+      questInfo.textContent = status.ok
+        ? `材料已齐 · 回村右键村民交付重建 · ${distance}m ${directionArrow(dx, dz)}`
+        : `施工范围 ${distance}m ${directionArrow(dx, dz)} · 材料未齐 · 绿框内请勿保留个人建筑`;
+    }
+  } else if (activeQuest.entry.worldChanges?.mine) {
+    const target = getVillageMineEntrance(activeQuest.entry.worldChanges.mine);
+    const dx = target.x - player.position.x;
+    const dz = target.z - player.position.z;
+    const distance = Math.round(Math.hypot(dx, dz));
+    const mineHint = distance <= 4 ? '就在附近 · 寻找红砖拱门' : '寻找红砖拱门与火把';
+    if (activeQuest.entry.phase === 'active') {
+      questInfo.textContent = `矿道入口 ${distance}m ${directionArrow(dx, dz)} · ${mineHint} · 圆石 ×8、火把 ×2`;
+    } else if (activeQuest.entry.phase === 'mining') {
+      questInfo.textContent = `矿道入口 ${distance}m ${directionArrow(dx, dz)} · ${mineHint} · 从台阶下行采铁`;
+    }
+  }
+  const totalMinutes = Math.floor(state.timeOfDay * 24 * 60);
+  const hours = String(Math.floor(totalMinutes / 60)).padStart(2, '0');
+  const minutes = String(totalMinutes % 60).padStart(2, '0');
+  $('#time-text').textContent = `${hours}:${minutes}`;
+  const phase = state.timeOfDay < 0.2 || state.timeOfDay >= 0.82 ? '夜晚' : state.timeOfDay < 0.32 ? '清晨' : state.timeOfDay < 0.68 ? '白昼' : '黄昏';
+  $('#day-text').textContent = `第 ${state.day} 天 · ${phase}`;
+  $('#time-icon').className = `time-icon ${phase === '夜晚' ? 'moon-icon' : 'sun-icon'}`;
+  const target = state.target;
+  const info = $('#target-info');
+  if (target && state.gameStarted && !state.modal) {
+    if (target.type === 'monster') {
+      info.querySelector('strong').textContent = target.entity.name || MONSTER.name;
+      info.querySelector('span').textContent = `生命 ${Math.ceil(target.entity.health)} / ${target.entity.maxHealth} · 左键攻击`;
+    } else if (target.type === 'animal') {
+      info.querySelector('strong').textContent = target.entity.baby ? '绵羊幼崽' : '绵羊';
+      info.querySelector('span').textContent = target.entity.baby ? '幼崽 · 约 3 分钟后长大'
+        : target.entity.sheared ? '已剪毛 · 约 3 分钟后长毛' : '小麦喂食 · 剪刀剪毛 · 左键攻击';
+    } else if (target.type === 'villager') {
+      const profession = VILLAGER_PROFESSIONS[target.villager.profession];
+      const questPhase = state.world.quest.quests?.[VILLAGE_QUEST.id]?.phase;
+      const questHint = questPhase === 'available' ? '右键交谈 · 修矿道委托' : questPhase === 'active' ? '右键交付委托材料' : state.world.quest.activeId ? '右键查看委托' : '右键交谈 / 交易';
+      info.querySelector('strong').textContent = target.villager.name;
+      info.querySelector('span').textContent = `${profession.name} · ${questHint}`;
+    } else {
+      const definition = BLOCKS[target.id];
+      const held = state.inventory.heldItem();
+      let subtitle = definition.unbreakable ? '无法破坏' : '';
+      if (definition.tier && !canHarvestDefinition(definition, held)) {
+        const names = ['', '木镐', '石镐', '铁镐', '钻石镐'];
+        subtitle = `需要${names[definition.tier] || '更好的工具'} · 破坏后不会掉落`;
+      } else if (definition.interactive) subtitle = '右键交互';
+      if (target.id === BLOCK.BED) subtitle = bedActionLabel(state.timeOfDay);
+      if (target.id === BLOCK.DOOR) subtitle = state.world.getDoorState(target.x, target.y, target.z).open ? '右键关门' : '右键开门';
+      if (target.id === BLOCK.FENCE_GATE) subtitle = state.world.getBlockState(target.x, target.y, target.z).open ? '右键打开栅栏门' : '右键关闭栅栏门';
+      if (target.id === BLOCK.TRAPDOOR) subtitle = state.world.getBlockState(target.x, target.y, target.z).open ? '右键关闭活板门' : '右键打开活板门';
+      info.querySelector('strong').textContent = definition.name;
+      info.querySelector('span').textContent = subtitle;
+    }
+    info.classList.remove('hidden');
+  } else info.classList.add('hidden');
+}
+
+function showTooltip(event) {
+  const target = event.target.closest('[data-tooltip]');
+  if (!target) { ui.tooltip.classList.add('hidden'); return; }
+  ui.tooltip.textContent = target.dataset.tooltip;
+  ui.tooltip.classList.remove('hidden');
+  const rect = target.getBoundingClientRect();
+  const x = clamp(event.clientX + 13, 8, innerWidth - ui.tooltip.offsetWidth - 8);
+  const y = clamp(event.clientY + 15, 8, innerHeight - ui.tooltip.offsetHeight - 8);
+  ui.tooltip.style.left = `${x}px`;
+  ui.tooltip.style.top = `${y}px`;
+}
+
+function selectHotbar(index) {
+  state.inventory.selected = clamp(index, 0, 8);
+  refreshHotbar();
+}
+
+function bindEvents() {
+  $('#new-world-btn').addEventListener('click', async () => {
+    if (state.worldSwitchPending) return;
+    state.worldSwitchPending = true;
+    setWorldSwitchBusy(true);
+    let world = null;
+    let session = 0;
+    try {
+      const seed = ui.seedInput.value.trim() || randomSeed();
+      world = createWorld(seed, state.newWorldMode);
+      session = state.worldSession;
+      try {
+        const save = serializeSave();
+        const worldId = await createWorldSlot(localStorage, save);
+        if (!isCurrentWorldSession(session, world)) return;
+        state.activeWorldId = worldId;
+        state.saveRevision = save.revision;
+      } catch {
+        if (!isCurrentWorldSession(session, world)) return;
+        state.activeWorldId = null;
+        state.temporaryWorld = true;
+      }
+      enterWorld();
+      if (state.temporaryWorld) toast('无法保存到本地，已进入临时游玩；请从暂停菜单导出存档', 'error');
+    } catch (error) {
+      toast(`创建世界失败：${error.message}`, 'error');
+    } finally {
+      state.worldSwitchPending = false;
+      refreshSaveButton();
+      setWorldSwitchBusy(false);
+    }
+  });
+  $('#random-seed-btn').addEventListener('click', () => { ui.seedInput.value = randomSeed(); });
+  $$('.mode-switch button').forEach((button) => button.addEventListener('click', () => {
+    if (state.worldSwitchPending) return;
+    state.newWorldMode = button.dataset.mode;
+    $$('.mode-switch button').forEach((entry) => entry.classList.toggle('active', entry === button));
+  }));
+  ui.worldList.addEventListener('click', async (event) => {
+    if (state.worldSwitchPending) return;
+    const deleteId = event.target.closest('[data-delete-world-id]')?.dataset.deleteWorldId;
+    if (deleteId) {
+      const entry = loadWorldLibrary(localStorage).worlds.find((world) => world.id === deleteId);
+      if (!entry || !confirm(`确定删除“${entry.name}”吗？此操作无法撤销。`)) return;
+      try {
+        await deleteWorldSlot(localStorage, deleteId);
+        refreshSaveButton();
+        toast('世界已删除');
+      } catch (error) {
+        toast(`删除失败：${error.message}`, 'error');
+      }
+      return;
+    }
+    const loadId = event.target.closest('[data-world-id]')?.dataset.worldId;
+    if (!loadId) return;
+    try {
+      loadWorldById(loadId);
+    } catch (error) {
+      toast(`读取存档失败：${error.message}`, 'error');
+    }
+  });
+  $('#resume-btn').addEventListener('click', resumeGame);
+  $('#pointer-lock-retry-btn').addEventListener('click', () => requestPointerLock(true));
+  $('#menu-btn').addEventListener('click', showPause);
+  $('#back-menu-btn').addEventListener('click', backToMenu);
+  $('#death-menu-btn').addEventListener('click', backToMenu);
+  $('#respawn-btn').addEventListener('click', respawnPlayer);
+  $('#pause-respawn-btn').addEventListener('click', returnToRespawn);
+  $('#quick-save-btn').addEventListener('click', () => saveLocal(false));
+  for (const [key, id] of [['death', 'toggle-death-nav'], ['bed', 'toggle-bed-nav']]) {
+    $(`#${id}`).addEventListener('click', () => {
+      state.navigation[key] = !state.navigation[key];
+      state.saveDirty = true;
+      updateNavigation();
+    });
+  }
+  $('#pause-save-btn').addEventListener('click', () => saveLocal(false));
+  $('#pause-export-btn').addEventListener('click', exportWhileSaving);
+  $('#temporary-export-btn').addEventListener('click', async () => {
+    setTemporaryExitBusy(true);
+    await exportWhileSaving();
+    setTemporaryExitBusy(false);
+  });
+  $('#temporary-continue-btn').addEventListener('click', () => {
+    ui.temporaryExit.classList.add('hidden');
+    state.modal = null;
+    resumeGame();
+  });
+  $('#temporary-discard-btn').addEventListener('click', async () => {
+    setTemporaryExitBusy(true);
+    await state.saveQueue;
+    state.temporaryWorld = false;
+    finishBackToMenu();
+    setTemporaryExitBusy(false);
+    toast('临时进度已放弃');
+  });
+  $('#save-conflict-export-btn').addEventListener('click', async () => {
+    setSaveConflictBusy(true);
+    await exportWhileSaving();
+    setSaveConflictBusy(false);
+  });
+  $('#save-conflict-continue-btn').addEventListener('click', closeSaveConflict);
+  $('#save-conflict-discard-btn').addEventListener('click', () => {
+    finishBackToMenu();
+    toast('已放弃本次未保存进度');
+  });
+  $('#save-failure-retry-btn').addEventListener('click', retrySaveAndExit);
+  $('#save-failure-export-btn').addEventListener('click', async () => {
+    setSaveFailureBusy(true);
+    await exportWhileSaving();
+    setSaveFailureBusy(false);
+  });
+  $('#save-failure-discard-btn').addEventListener('click', () => {
+    finishBackToMenu();
+    toast('已放弃本次未保存进度');
+  });
+  $('#sound-btn').addEventListener('click', toggleSound);
+  $('#pause-settings-btn').addEventListener('click', toggleSound);
+  $('#start-import-btn').addEventListener('click', () => ui.importFile.click());
+  ui.importFile.addEventListener('change', () => readSaveFile(ui.importFile.files[0]));
+  $('#start-help-btn').addEventListener('click', () => ui.help.classList.remove('hidden'));
+  $('#close-help-btn').addEventListener('click', () => ui.help.classList.add('hidden'));
+  $('#close-inventory-btn').addEventListener('click', closeModal);
+  $('#close-trade-btn').addEventListener('click', closeModal);
+  $('#quest-log-btn').addEventListener('click', openQuestLog);
+  $('#close-quest-log-btn').addEventListener('click', closeModal);
+  $('#sort-trade-inventory-btn').addEventListener('click', () => {
+    state.inventory.sort();
+    state.saveDirty = true;
+    renderTrade();
+    refreshHotbar();
+    toast('背包已整理');
+  });
+  $('#fill-recipe-btn').addEventListener('click', fillSelectedRecipe);
+  $('#eat-food-btn').addEventListener('click', useSelectedFood);
+  $('#sort-inventory-btn').addEventListener('click', () => {
+    state.inventory.sort();
+    state.saveDirty = true;
+    renderInventory();
+    refreshHotbar();
+    toast('背包已整理');
+  });
+  ui.inventory.addEventListener('click', (event) => {
+    if (event.button === 0) handleInventoryClick(event);
+  });
+  ui.inventory.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    handleInventoryClick(event);
+  });
+  [ui.inventory, ui.trade].forEach((surface) => {
+    surface.addEventListener('dragstart', handleDragStart);
+    surface.addEventListener('dragover', handleDragOver);
+    surface.addEventListener('drop', handleDrop);
+    surface.addEventListener('dragend', handleDragEnd);
+  });
+  ui.trade.addEventListener('click', (event) => {
+    if (event.button === 0) handleTradeClick(event);
+  });
+  ui.trade.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    handleTradeClick(event);
+  });
+  ui.recipeBook.addEventListener('click', handleRecipeClick);
+  ui.hotbar.addEventListener('click', (event) => {
+    const slot = event.target.closest('[data-index]');
+    if (slot) selectHotbar(Number(slot.dataset.index));
+  });
+  document.addEventListener('mouseover', showTooltip);
+  document.addEventListener('mousemove', (event) => {
+    if (ui.tooltip.classList.contains('hidden')) return;
+    const target = event.target.closest?.('[data-tooltip]');
+    if (!target) ui.tooltip.classList.add('hidden');
+  });
+  document.addEventListener('mouseout', (event) => {
+    if (event.target.closest?.('[data-tooltip]')) ui.tooltip.classList.add('hidden');
+  });
+
+  renderer.domElement.addEventListener('mousedown', (event) => {
+    if (!state.gameStarted || state.paused || state.modal || state.survival.dead) return;
+    if (event.button === 0) {
+      if (startBowCharge()) return;
+      if (state.target?.type === 'monster' || state.target?.type === 'animal') {
+        attackMonster();
+        return;
+      }
+      state.mining = true;
+      state.mineProgress = 0;
+      state.mineTargetKey = '';
+      if (state.target?.type === 'block' && BLOCKS[state.target.id].unbreakable) toast('基岩无法破坏');
+    } else if (event.button === 2) {
+      if (activeShieldStack()) {
+        state.shieldBlocking = true;
+        state.mining = false;
+      } else if (state.inventory.heldItem()?.type === 'food') useSelectedFood();
+      else if (!interactBlock()) placeBlock();
+    } else if (event.button === 1) {
+      event.preventDefault();
+      pickBlock();
+    }
+  });
+  document.addEventListener('mouseup', (event) => {
+    if (event.button === 0) {
+      state.mining = false;
+      releaseBow();
+    }
+    if (event.button === 2) state.shieldBlocking = false;
+  });
+  document.addEventListener('contextmenu', (event) => event.preventDefault());
+  document.addEventListener('mousemove', (event) => {
+    if (document.pointerLockElement !== renderer.domElement || state.paused || state.modal) return;
+    const maxMovement = Math.max(180, Math.min(innerWidth, innerHeight) * 0.35);
+    if (!Number.isFinite(event.movementX) || !Number.isFinite(event.movementY)) return;
+    if (Math.abs(event.movementX) > maxMovement || Math.abs(event.movementY) > maxMovement) return;
+    if (performance.now() - pointerLockAcquiredAt < 80) return;
+    player.yaw -= event.movementX * 0.0021;
+    player.pitch -= event.movementY * 0.0021;
+    player.pitch = clamp(player.pitch, -1.52, 1.52);
+  });
+  document.addEventListener('pointerlockchange', () => {
+    if (document.pointerLockElement === renderer.domElement) {
+      pointerLockAcquiredAt = performance.now();
+      setPointerLockFailed(false);
+    } else if (state.gameStarted && !state.modal && !state.paused && !state.changingWorld) showPause();
+  });
+  document.addEventListener('pointerlockerror', () => {
+    setPointerLockFailed(true);
+    toast('浏览器未锁定鼠标，可点击“重试锁定鼠标”；方向键与鼠标挖放仍可使用', 'error');
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.target instanceof HTMLInputElement) return;
+    if (event.code === 'F5') {
+      event.preventDefault();
+      if (state.modal === 'save-failure') {
+        if (!$('#save-failure-retry-btn').disabled) retrySaveAndExit();
+        return;
+      }
+      saveLocal(false);
+      return;
+    }
+    if (event.code === 'Escape') {
+      if (state.modal) closeModal();
+      else if (!ui.help.classList.contains('hidden')) ui.help.classList.add('hidden');
+      return;
+    }
+    if (event.code === 'KeyE' && !event.repeat && state.gameStarted && !state.paused) {
+      event.preventDefault();
+      if (state.modal) closeModal();
+      else openInventory(2);
+      return;
+    }
+    if (event.code === 'KeyJ' && !event.repeat && state.gameStarted && !state.paused) {
+      event.preventDefault();
+      if (state.modal === 'quest-log') closeModal();
+      else if (!state.modal) openQuestLog();
+      return;
+    }
+    if (event.code === 'KeyF' && !event.repeat && state.gameStarted && !state.paused && (!state.modal || state.modal === 'inventory')) {
+      event.preventDefault();
+      useSelectedFood();
+      return;
+    }
+    if (!state.gameStarted || state.paused || state.modal || state.survival.dead) return;
+    if (event.code === 'KeyQ' && !event.repeat) {
+      event.preventDefault();
+      dropHeldItem();
+      return;
+    }
+    if (/^Digit[1-9]$/.test(event.code)) selectHotbar(Number(event.code.slice(-1)) - 1);
+    if (event.code === 'Space') {
+      event.preventDefault();
+      if (!event.repeat) state.jumpQueued = true;
+    }
+    keys.add(event.code);
+  });
+  document.addEventListener('keyup', (event) => keys.delete(event.code));
+  document.addEventListener('wheel', (event) => {
+    if (!state.gameStarted || state.paused || state.modal || document.pointerLockElement !== renderer.domElement) return;
+    event.preventDefault();
+    const direction = event.deltaY > 0 ? 1 : -1;
+    selectHotbar((state.inventory.selected + direction + 9) % 9);
+  }, { passive: false });
+  window.addEventListener('blur', () => {
+    keys.clear();
+    state.mining = false;
+    if (state.gameStarted && !state.modal && !state.paused) showPause();
+  });
+  window.addEventListener('resize', () => {
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
+  });
+  window.addEventListener('beforeunload', () => saveLocal(true));
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  const delta = Math.min(clock.getDelta(), 0.05);
+  updatePlayer(delta);
+  state.world?.updateChunks(player.position);
+  state.world?.updateVillagers(state.modal ? 0 : delta, player.position, state.gameStarted && !state.paused);
+  if (state.world && state.gameStarted && state.mode === 'survival') {
+    const night = state.timeOfDay < 0.2 || state.timeOfDay >= 0.82;
+    sheepManager.update(delta, state.world, player.position, {
+      daylight: !night,
+      active: !state.paused && !state.modal && !state.survival.dead,
+    });
+    monsterManager.update(delta, state.world, player.position, {
+      night,
+      active: !state.paused && !state.modal && !state.survival.dead,
+      onAttack: hurtPlayer,
+      onRangedAttack: (entity, direction) => arrowManager.shoot(entity.position.clone().add(new THREE.Vector3(0, 1.45, 0)), direction, 'skeleton'),
+    });
+    if (!state.paused && !state.modal && !state.survival.dead) arrowManager.update(delta, state.world, player.position, monsterManager, sheepManager);
+  }
+  updateCamera(delta);
+  updateEnvironment(delta);
+  updateTarget();
+  updateMining(delta);
+  updateParticles(delta);
+  updateItemDrops(delta);
+  if (!state.paused && !state.modal && !state.survival.dead) {
+    if (state.world?.updateCrops(delta)) state.saveDirty = true;
+    if (state.world?.updateSaplings(delta)) state.saveDirty = true;
+    if (state.world?.updateFluids(delta)) state.saveDirty = true;
+    state.furnaces.forEach((furnace) => {
+      if (tickFurnaceWithRefresh(furnace, delta) === 'iron_ingot') notifyVillageQuestEvent('iron_ingot_smelted');
+    });
+  }
+  furnaceUiTimer += delta;
+  if (furnaceUiTimer > 0.2) {
+    furnaceUiTimer = 0;
+    updateFurnaceProgress();
+  }
+  hudTimer += delta;
+  if (hudTimer > 0.12) {
+    hudTimer = 0;
+    refreshHud();
+  }
+  if (state.gameStarted && !state.paused) {
+    state.autoSaveTimer += delta;
+    if (state.autoSaveTimer >= 45) {
+      state.autoSaveTimer = 0;
+      saveLocal(true);
+    }
+  }
+  const offhandSwing = player.moving && player.grounded ? Math.sin(player.bobPhase) * 0.018 : Math.sin(clock.elapsedTime * 2) * 0.003;
+  offhandView.position.set(0.56 + offhandSwing, -0.43 + Math.abs(offhandSwing) * 0.6, -0.78);
+  offhandView.visible = Boolean(state.inventory.offhand) && state.gameStarted && !state.paused && !state.modal;
+  renderer.render(scene, camera);
+}
+
+function initialize() {
+  bindEvents();
+  ui.seedInput.value = randomSeed();
+  refreshSaveButton();
+  refreshHotbar();
+  setTimeout(() => {
+    try {
+      createWorld(ui.seedInput.value, 'survival', null, true);
+      ui.loading.classList.add('fade-out');
+      ui.start.classList.remove('hidden');
+      setTimeout(() => ui.loading.classList.add('hidden'), 500);
+    } catch (error) {
+      ui.loadingText.textContent = `世界生成失败：${error.message}`;
+      console.error(error);
+    }
+  }, 80);
+  animate();
+}
+
+initialize();

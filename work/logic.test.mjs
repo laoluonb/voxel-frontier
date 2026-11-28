@@ -1,0 +1,445 @@
+import assert from 'node:assert/strict';
+import { ITEMS, Inventory, matchRecipe, createFurnaceState, tickFurnace, RECIPES, canFitRecipe, splitItemStack, mergeItemDrop, ITEM_DROP_MERGE_RADIUS, SMELTING } from '../src/items.js';
+import { createSurvivalState, damageSurvival, healSurvival, eatFood, fallDamage, tickSurvival } from '../src/survival.js';
+import { MonsterManager, MONSTER, SKELETON, findPath, hasTorchNearby, isDarkSpawnLocation } from '../src/monsters.js';
+import { ArrowManager } from '../src/projectiles.js';
+import { SheepManager } from '../src/animals.js';
+import * as THREE from 'three';
+import { BLOCK } from '../src/world.js';
+
+const inventory = new Inventory();
+assert.equal(inventory.slots[0].id, 'wooden_pickaxe');
+assert.equal(inventory.countItem('planks'), 16);
+assert.equal(inventory.addItem('stone', 100), 0);
+assert.equal(inventory.countItem('stone'), 100);
+assert.equal(inventory.removeItem('stone', 90), 0);
+assert.equal(inventory.countItem('stone'), 10);
+
+const grid = (size, entries) => {
+  const slots = Array(size * size).fill(null);
+  for (const [index, id, count = 1] of entries) slots[index] = { id, count };
+  return slots;
+};
+
+assert.equal(matchRecipe(grid(1, [[0, 'log']]), 1)?.id, 'planks');
+assert.equal(matchRecipe(grid(2, [[0, 'log'], [3, 'diamond']]), 2), null, 'unrelated items in a shapeless grid do not create a recipe');
+assert.equal(matchRecipe(grid(1, [[0, 'log', 2]]), 1)?.id, 'planks', 'a stack can satisfy a shapeless recipe without requiring its entire count');
+assert.equal(matchRecipe(grid(2, [[0, 'planks'], [2, 'planks']]), 2)?.id, 'stick');
+assert.equal(matchRecipe(grid(2, [[0, 'planks'], [1, 'planks'], [2, 'planks'], [3, 'planks']]), 2)?.id, 'crafting_table');
+assert.equal(matchRecipe(grid(3, [[0, 'planks'], [1, 'planks'], [2, 'planks'], [4, 'stick'], [7, 'stick']]), 3)?.id, 'wooden_pickaxe');
+assert.equal(matchRecipe(grid(3, [[0, 'cobblestone'], [1, 'cobblestone'], [2, 'cobblestone'], [3, 'cobblestone'], [5, 'cobblestone'], [6, 'cobblestone'], [7, 'cobblestone'], [8, 'cobblestone']]), 3)?.id, 'furnace');
+assert.equal(matchRecipe(grid(3, [[0, 'planks'], [1, 'planks'], [4, 'stick'], [7, 'stick']]), 3)?.id, 'wooden_hoe');
+assert.equal(matchRecipe(grid(3, [[0, 'cobblestone'], [1, 'cobblestone'], [4, 'stick'], [7, 'stick']]), 3)?.id, 'stone_hoe');
+assert.equal(matchRecipe(grid(3, [[0, 'iron_ingot'], [1, 'iron_ingot'], [4, 'stick'], [7, 'stick']]), 3)?.id, 'iron_hoe');
+assert.equal(matchRecipe(grid(3, [[0, 'wheat'], [1, 'wheat'], [2, 'wheat']]), 3)?.id, 'bread');
+assert.equal(matchRecipe(grid(3, [[0, 'planks'], [3, 'planks'], [6, 'stick']]), 3)?.id, 'wooden_sword');
+assert.equal(matchRecipe(grid(3, [[0, 'cobblestone'], [3, 'cobblestone'], [6, 'stick']]), 3)?.id, 'stone_sword');
+assert.equal(matchRecipe(grid(3, [[0, 'planks'], [1, 'planks'], [3, 'planks'], [4, 'planks'], [6, 'planks'], [7, 'planks']]), 3)?.id, 'door');
+assert.equal(matchRecipe(grid(3, [[0, 'stick'], [2, 'stick'], [3, 'stick'], [4, 'stick'], [5, 'stick'], [6, 'stick'], [8, 'stick']]), 3)?.id, 'ladder');
+assert.equal(matchRecipe(grid(3, [[0, 'iron_ingot'], [1, 'iron_ingot'], [2, 'iron_ingot'], [3, 'iron_ingot'], [5, 'iron_ingot']]), 3)?.id, 'iron_helmet');
+assert.equal(matchRecipe(grid(3, [[0, 'iron_ingot'], [2, 'iron_ingot'], [4, 'iron_ingot']]), 3)?.id, 'bucket');
+assert.equal(matchRecipe(grid(3, [[0, 'iron_ingot'], [3, 'iron_ingot'], [6, 'stick']]), 3)?.id, 'iron_sword');
+assert.equal(matchRecipe(grid(3, [[0, 'wool'], [1, 'wool'], [2, 'wool'], [3, 'planks'], [4, 'planks'], [5, 'planks']]), 3)?.id, 'wool_bed');
+assert.equal(matchRecipe(grid(3, [[0, 'planks'], [1, 'stick'], [2, 'planks'], [3, 'planks'], [4, 'stick'], [5, 'planks']]), 3)?.id, 'fence');
+assert.equal(matchRecipe(grid(3, [[0, 'stick'], [1, 'planks'], [2, 'stick'], [3, 'stick'], [4, 'planks'], [5, 'stick']]), 3)?.id, 'fence_gate');
+assert.equal(matchRecipe(grid(3, [[0, 'planks'], [3, 'planks'], [4, 'planks'], [6, 'planks'], [7, 'planks'], [8, 'planks']]), 3)?.id, 'stairs');
+assert.equal(matchRecipe(grid(3, [[0, 'planks'], [1, 'planks'], [2, 'planks']]), 3)?.id, 'slab');
+assert.equal(matchRecipe(grid(3, [[1, 'stick'], [2, 'string'], [3, 'stick'], [5, 'string'], [7, 'stick'], [8, 'string']]), 3)?.id, 'bow');
+assert.equal(matchRecipe(grid(3, [[0, 'stick'], [1, 'string'], [2, 'flint'], [3, 'feather']]), 3)?.id, 'arrow');
+assert.equal(matchRecipe(grid(3, [[0, 'planks'], [1, 'iron_ingot'], [2, 'planks'], [3, 'iron_ingot'], [4, 'iron_ingot'], [5, 'iron_ingot'], [7, 'iron_ingot']]), 3)?.id, 'shield');
+assert.equal(matchRecipe(grid(2, [[0, 'iron_ingot'], [3, 'iron_ingot']]), 2)?.id, 'shears');
+assert.equal(matchRecipe(grid(3, [[0, 'planks'], [2, 'planks'], [4, 'planks']]), 3)?.id, 'bowl');
+assert.equal(matchRecipe(grid(3, [[0, 'bowl'], [1, 'brown_mushroom'], [2, 'red_mushroom']]), 3)?.id, 'mushroom_stew');
+assert.equal(matchRecipe(grid(1, [[0, 'sugarcane']]), 1)?.id, 'sugar');
+assert.equal(matchRecipe(grid(3, [[0, 'sugar'], [1, 'sugar'], [2, 'sugar']]), 3)?.id, 'paper');
+assert.equal(matchRecipe(grid(3, [[0, 'cobblestone'], [3, 'cobblestone'], [4, 'cobblestone'], [6, 'cobblestone'], [7, 'cobblestone'], [8, 'cobblestone']]), 3)?.id, 'cobblestone_stairs');
+assert.equal(RECIPES.length, 56);
+assert.equal(ITEMS.wooden_hoe.tool, 'hoe');
+assert.equal(ITEMS.stone_hoe.tool, 'hoe');
+assert.equal(ITEMS.iron_hoe.unlock, undefined);
+assert.equal(ITEMS.iron_sword.damage, 8);
+assert.equal(ITEMS.iron_sword.durability, 251);
+assert.equal(ITEMS.cooked_mutton.hunger, 8);
+assert.equal(SMELTING.raw_mutton.result, 'cooked_mutton');
+
+const plankRecipe = RECIPES.find((recipe) => recipe.id === 'planks');
+assert.equal(canFitRecipe(grid(1, [[0, 'log']]), plankRecipe), true, 'array inventories still satisfy recipe checks');
+const offhandRecipeInventory = new Inventory();
+offhandRecipeInventory.slots.fill(null);
+offhandRecipeInventory.offhand = { id: 'log', count: 1, durability: null };
+assert.equal(canFitRecipe(offhandRecipeInventory, plankRecipe), true, 'recipe hints and auto-fill accept offhand materials');
+assert.equal(canFitRecipe(offhandRecipeInventory, RECIPES.find((recipe) => recipe.id === 'furnace')), false, 'offhand materials do not satisfy missing recipe ingredients');
+assert.equal(ITEMS.wheat_seeds.name, '小麦种子');
+assert.equal(ITEMS.wheat_seeds.maxStack, 64, 'wheat seeds stack for repeatable farming');
+
+const furnace = createFurnaceState();
+furnace.slots[0] = { id: 'iron_ore', count: 2 };
+furnace.slots[1] = { id: 'coal', count: 1 };
+let smeltedIron = 0;
+for (let i = 0; i < 160; i++) {
+  if (tickFurnace(furnace, 0.05) === 'iron_ingot') smeltedIron++;
+}
+assert.equal(smeltedIron, 2, 'furnace completion events fire once per produced iron ingot');
+assert.equal(furnace.slots[2].id, 'iron_ingot');
+assert.equal(furnace.slots[2].count, 2);
+assert.equal(furnace.slots[0], null);
+assert.ok(furnace.burn > 30);
+
+for (const fuelId of ['log', 'planks']) {
+  const woodFurnace = createFurnaceState();
+  woodFurnace.slots[0] = { id: 'iron_ore', count: 1, durability: null };
+  woodFurnace.slots[1] = { id: fuelId, count: 1, durability: null };
+  let result = null;
+  for (let i = 0; i < 80; i++) result = tickFurnace(woodFurnace, 0.05) || result;
+  assert.equal(result, 'iron_ingot', `${fuelId} can ignite the furnace as documented`);
+  assert.equal(woodFurnace.slots[1], null, `${fuelId} is consumed as fuel`);
+}
+
+const changedInputFurnace = createFurnaceState();
+changedInputFurnace.slots[0] = { id: 'log', count: 2, durability: null };
+changedInputFurnace.slots[1] = { id: 'coal', count: 1, durability: null };
+changedInputFurnace.burn = 10;
+changedInputFurnace.burnMax = 10;
+changedInputFurnace.progress = 3.9;
+changedInputFurnace.inputId = 'log';
+changedInputFurnace.slots[0] = { id: 'sand', count: 1, durability: null };
+tickFurnace(changedInputFurnace, 0.01);
+assert.equal(changedInputFurnace.inputId, 'sand');
+assert.equal(changedInputFurnace.progress, 0.01, 'changing input type resets smelting progress');
+assert.ok(changedInputFurnace.burn > 9.98 && changedInputFurnace.burn < 10, 'changing input type preserves remaining burn time');
+assert.equal(changedInputFurnace.slots[2], null, 'a new input does not instantly finish using the previous recipe progress');
+
+const sameInputFurnace = createFurnaceState();
+sameInputFurnace.slots[0] = { id: 'log', count: 2, durability: null };
+sameInputFurnace.slots[1] = { id: 'coal', count: 1, durability: null };
+sameInputFurnace.burn = 10;
+sameInputFurnace.burnMax = 10;
+sameInputFurnace.progress = 3.9;
+sameInputFurnace.inputId = 'log';
+tickFurnace(sameInputFurnace, 0.01);
+assert.ok(Math.abs(sameInputFurnace.progress - 3.91) < 1e-9, 'adding more of the same input keeps current smelting progress');
+
+const pausedFurnace = createFurnaceState();
+pausedFurnace.slots[0] = { id: 'iron_ore', count: 1, durability: null };
+pausedFurnace.slots[1] = { id: 'coal', count: 1, durability: null };
+pausedFurnace.inputId = 'iron_ore';
+const pausedFurnaceSnapshot = structuredClone(pausedFurnace);
+tickFurnace(pausedFurnace, 0);
+assert.deepEqual(pausedFurnace, pausedFurnaceSnapshot, 'zero-time updates cannot ignite a furnace or consume fuel');
+tickFurnace(pausedFurnace, -1);
+assert.deepEqual(pausedFurnace, pausedFurnaceSnapshot, 'negative-time updates are ignored');
+tickFurnace(pausedFurnace, Number.NaN);
+assert.deepEqual(pausedFurnace, pausedFurnaceSnapshot, 'invalid-time updates are ignored');
+tickFurnace(pausedFurnace, 0.01);
+assert.equal(pausedFurnace.slots[1], null, 'normal updates can still consume fuel after resuming');
+assert.equal(pausedFurnace.progress, 0.01, 'normal updates resume smelting after the pause');
+
+const roundTrip = new Inventory();
+roundTrip.fromJSON(inventory.toJSON());
+assert.deepEqual(roundTrip.slots, inventory.slots);
+
+const offhandInventory = new Inventory();
+offhandInventory.offhand = { id: 'torch', count: 3, durability: null };
+assert.equal(offhandInventory.countItem('torch'), 11, 'offhand stacks count toward owned materials');
+const offhandReload = new Inventory();
+offhandReload.fromJSON(offhandInventory.toJSON());
+assert.deepEqual(offhandReload.offhand, { id: 'torch', count: 3, durability: null }, 'offhand contents survive save serialization');
+offhandReload.slots.fill(null);
+assert.equal(offhandReload.removeItem('torch', 2), 0);
+assert.equal(offhandReload.offhand.count, 1, 'material consumption can use the offhand stack');
+
+const fullInventory = new Inventory();
+fullInventory.slots = Array.from({ length: 36 }, () => ({ id: 'stone', count: 64, durability: null }));
+const overflow = fullInventory.addItem('diamond', 130);
+assert.equal(overflow, 130);
+const spilledStacks = splitItemStack('diamond', overflow);
+assert.equal(spilledStacks.reduce((total, stack) => total + stack.count, 0), overflow);
+assert.ok(spilledStacks.every((stack) => stack.count <= ITEMS.diamond.maxStack));
+assert.deepEqual(splitItemStack('iron_ingot', 0), []);
+assert.deepEqual(splitItemStack('missing_item', 5), []);
+
+const damagedTool = new Inventory();
+damagedTool.slots.fill(null);
+assert.equal(damagedTool.addItem('wooden_pickaxe', 1, 2), 0);
+assert.equal(damagedTool.slots[0].durability, 2);
+const toolOverflow = fullInventory.addItem('wooden_pickaxe', 1, 2);
+assert.equal(toolOverflow, 1);
+const spilledTool = splitItemStack('wooden_pickaxe', toolOverflow, 2);
+assert.equal(spilledTool[0].durability, 2, 'spilled tools keep their remaining durability');
+const pickedUpTool = new Inventory();
+pickedUpTool.slots.fill(null);
+assert.equal(pickedUpTool.addItem(spilledTool[0].id, spilledTool[0].count, spilledTool[0].durability), 0);
+assert.equal(pickedUpTool.slots[0].durability, 2, 'picked-up tools keep their remaining durability');
+
+const drops = [{ id: 'stone', count: 60, durability: null, position: { x: 0, y: 0, z: 0 } }];
+assert.equal(mergeItemDrop(drops, 'stone', 4, null, { x: 1, y: 0, z: 0 }), drops[0]);
+assert.equal(drops[0].count, 64);
+assert.equal(mergeItemDrop(drops, 'stone', 1, null, { x: 1, y: 0, z: 0 }), null, 'full stacks are not overfilled');
+assert.equal(mergeItemDrop(drops, 'stone', 1, null, { x: 20, y: 0, z: 0 }), null, 'distant drops never merge regardless of runtime pressure');
+
+let wallPresent = true;
+const wallLineOfSight = (from, to) => !wallPresent || (from.x - 1) * (to.x - 1) > 0;
+const wallDrops = [{ id: 'stone', count: 8, durability: null, position: { x: 1.78, y: 0.5, z: 0.5 } }];
+const incomingStonePosition = { x: 0.5, y: 0.5, z: 0.5 };
+assert.equal(mergeItemDrop(wallDrops, 'stone', 1, null, incomingStonePosition, 0, null, wallLineOfSight), null, 'solid walls prevent nearby drops from merging');
+assert.equal(wallDrops[0].count, 8, 'rejected wall-crossing merges conserve the target count');
+wallPresent = false;
+assert.equal(mergeItemDrop(wallDrops, 'stone', 1, null, incomingStonePosition, 0, null, wallLineOfSight), wallDrops[0], 'removing the wall restores normal merging');
+assert.equal(wallDrops[0].count, 9, 'allowed merges transfer the full incoming count');
+const blockedNearestDrop = { id: 'stone', count: 2, durability: null, position: { x: 1.2, y: 0.5, z: 0.5 } };
+const clearFartherDrop = { id: 'stone', count: 3, durability: null, position: { x: 0.2, y: 0.5, z: 0.5 } };
+wallPresent = true;
+const candidateDrops = [blockedNearestDrop, clearFartherDrop];
+assert.equal(mergeItemDrop(candidateDrops, 'stone', 1, null, incomingStonePosition, 0, null, wallLineOfSight), clearFartherDrop, 'a blocked nearest candidate does not hide a clear farther candidate');
+assert.equal(candidateDrops.reduce((total, drop) => total + drop.count, 0), 6, 'candidate filtering conserves every drop count');
+
+const partialDrops = [
+  { id: 'stone', count: 10, durability: null, position: { x: 0, y: 0, z: 0 } },
+  { id: 'stone', count: 20, durability: null, position: { x: 8, y: 0, z: 0 } },
+];
+assert.equal(mergeItemDrop(partialDrops, 'stone', 5, null, { x: 8.5, y: 0, z: 0 }), partialDrops[1]);
+assert.equal(partialDrops[1].count, 25);
+const toolDrops = [{ id: 'iron_pickaxe', count: 1, durability: 17, position: { x: 0, y: 0, z: 0 } }];
+assert.equal(mergeItemDrop(toolDrops, 'iron_pickaxe', 1, 18, { x: 0, y: 0, z: 0 }), null, 'tools with different durability never merge');
+const agingDrops = [{ id: 'stone', count: 10, age: 299, position: { x: 2, y: 3, z: 4 } }];
+assert.equal(mergeItemDrop(agingDrops, 'stone', 5, null, { x: 2, y: 3, z: 4 }, 0), agingDrops[0]);
+assert.equal(agingDrops[0].age, 0, 'runtime merging keeps the youngest lifetime so new items do not expire early');
+assert.deepEqual(agingDrops[0].position, { x: 2, y: 3, z: 4 }, 'runtime merging keeps the target position');
+assert.ok(Number.isFinite(ITEM_DROP_MERGE_RADIUS) && ITEM_DROP_MERGE_RADIUS > 0, 'all drop merging uses a finite positive radius');
+
+const thrownStone = { id: 'stone', count: 1, durability: null, age: 1, position: { x: 2, y: 0, z: 2 } };
+const groundPile = { id: 'stone', count: 1, durability: null, age: 2, position: { x: 2, y: 0, z: 2 } };
+const landingDrops = [thrownStone, groundPile];
+const startingTotal = landingDrops.reduce((total, drop) => total + drop.count, 0);
+const landingTarget = mergeItemDrop(landingDrops, thrownStone.id, thrownStone.count, null, thrownStone.position, thrownStone.age, thrownStone);
+assert.equal(landingTarget, groundPile, 'landing merges exclude the thrown drop itself');
+assert.notEqual(landingTarget, thrownStone);
+assert.equal(groundPile.count, 2);
+landingDrops.splice(landingDrops.indexOf(thrownStone), 1);
+assert.equal(landingDrops.reduce((total, drop) => total + drop.count, 0), startingTotal, 'landing transfer conserves item count');
+const landingInventory = new Inventory();
+landingInventory.slots.fill(null);
+assert.equal(landingInventory.addItem(landingDrops[0].id, landingDrops[0].count, landingDrops[0].durability), 0);
+assert.equal(landingInventory.countItem('stone'), startingTotal, 'pickup after landing conserves item count');
+assert.equal(mergeItemDrop([thrownStone], thrownStone.id, thrownStone.count, null, thrownStone.position, thrownStone.age, thrownStone), null, 'a lone thrown drop cannot merge into itself');
+
+const crowdedDrops = Array.from({ length: 512 }, (_, index) => ({
+  id: 'stone', count: 1, durability: null, position: { x: index * 3, y: 0, z: 0 },
+}));
+const crowdedTotal = crowdedDrops.reduce((total, drop) => total + drop.count, 0);
+assert.equal(mergeItemDrop(crowdedDrops, 'stone', 1, null, { x: 10000, y: 0, z: 0 }), null, 'mining and Q drops ignore crowded distant piles');
+assert.equal(crowdedDrops.reduce((total, drop) => total + drop.count, 0), crowdedTotal, 'rejected distant drops conserve item count');
+const nearbyOldPile = { id: 'stone', count: 1, durability: null, position: { x: 10000, y: 4, z: 10000 } };
+assert.equal(mergeItemDrop([nearbyOldPile], 'stone', 1, null, { x: 10000, y: 4, z: 10000 }), nearbyOldPile);
+assert.deepEqual(nearbyOldPile.position, { x: 10000, y: 4, z: 10000 }, 'nearby spill merges preserve the old pile position');
+assert.equal(nearbyOldPile.count, 2);
+
+const armoredInventory = new Inventory();
+armoredInventory.armor = [
+  { id: 'iron_helmet', count: 1, durability: 136 },
+  { id: 'iron_chestplate', count: 1, durability: 241 },
+  { id: 'iron_leggings', count: 1, durability: 226 },
+  { id: 'iron_boots', count: 1, durability: 197 },
+];
+assert.equal(armoredInventory.armorDefense(), 15);
+const armoredReload = new Inventory();
+armoredReload.fromJSON(armoredInventory.toJSON());
+assert.deepEqual(armoredReload.armor, armoredInventory.armor, 'all four armor slots and durability survive saves');
+armoredReload.fromJSON({ slots: [], armor: [{ id: 'iron_boots', count: 1 }] });
+assert.equal(armoredReload.armor[0], null, 'armor cannot be loaded into the wrong body slot');
+armoredReload.armor[0] = { id: 'iron_helmet', count: 1, durability: 1 };
+armoredReload.damageArmor();
+assert.equal(armoredReload.armor[0], null, 'broken armor is removed instead of resetting durability');
+
+const survivor = createSurvivalState({ health: 999, hunger: -4, oxygen: 8.5, deaths: 2 });
+assert.equal(survivor.health, 20);
+assert.equal(survivor.hunger, 0);
+assert.equal(survivor.oxygen, 8.5);
+assert.equal(survivor.deaths, 2);
+assert.equal(fallDamage(2), 0);
+assert.equal(fallDamage(3), 0);
+assert.equal(fallDamage(7.9), 4);
+assert.equal(damageSurvival(survivor, 2, { reason: '摔落' }).applied, 2);
+assert.equal(survivor.health, 18);
+assert.equal(damageSurvival(survivor, 2).applied, 0, 'damage invulnerability prevents same-frame burst damage');
+assert.equal(damageSurvival(survivor, 30, { ignoreInvulnerability: true }).died, true);
+assert.equal(survivor.dead, true);
+assert.equal(damageSurvival(survivor, 1, { ignoreInvulnerability: true }).applied, 0, 'death is idempotent');
+
+const eater = createSurvivalState();
+eater.health = 12;
+eater.hunger = 9;
+assert.equal(eatFood(eater, ITEMS.bread), true);
+assert.equal(eater.hunger, 15);
+assert.ok(eater.saturation > 0);
+assert.equal(eatFood(eater, ITEMS.bread), false, 'eating has a cooldown');
+assert.equal(healSurvival(eater, 1), 1);
+assert.equal(eater.health, 13);
+
+const regenerating = createSurvivalState();
+regenerating.health = 10;
+for (let i = 0; i < 4; i++) tickSurvival(regenerating, 1);
+assert.equal(regenerating.health, 11, 'well-fed players regenerate one health every four seconds');
+const drowning = createSurvivalState();
+for (let i = 0; i < 21 && !drowning.dead; i++) tickSurvival(drowning, 1, { headUnderwater: true });
+assert.ok(drowning.oxygen === 0 && drowning.health < 20, 'submerged players exhaust oxygen and take drowning damage');
+tickSurvival(drowning, 1);
+assert.ok(drowning.oxygen > 0, 'surfacing restores oxygen');
+const starving = createSurvivalState({ hunger: 0 });
+for (let i = 0; i < 81 && !starving.dead; i++) tickSurvival(starving, 1);
+assert.equal(starving.dead, true, 'zero hunger eventually kills the player');
+assert.equal(tickSurvival(starving, 10).length, 0, 'dead players no longer accumulate survival damage');
+
+const monsterBlocks = new Map();
+const monsterWorld = {
+  getBlock(x, y, z) {
+    x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
+    if (y === 0) return BLOCK.GRASS;
+    return monsterBlocks.get(`${x},${y},${z}`) || BLOCK.AIR;
+  },
+  blocksMovement(x, y, z) {
+    return y <= 0 || monsterBlocks.has(`${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`);
+  },
+  canEntityFit(x, y, z, radius, height) {
+    for (let by = Math.floor(y); by <= Math.floor(y + height); by++) {
+      for (let bz = Math.floor(z - radius); bz <= Math.floor(z + radius); bz++) {
+        for (let bx = Math.floor(x - radius); bx <= Math.floor(x + radius); bx++) {
+          if (this.blocksMovement(bx, by, bz)) return false;
+        }
+      }
+    }
+    return true;
+  },
+  raycast() { return monsterBlocks.has('0,4,0') ? { id: BLOCK.STONE } : null; },
+  getSurfaceY() { return 3; },
+};
+assert.equal(isDarkSpawnLocation(monsterWorld, 0.5, 1, 0.5, true), true, 'open ground is eligible at night');
+assert.equal(isDarkSpawnLocation(monsterWorld, 0.5, 1, 0.5, false), false, 'open ground does not spawn in daylight');
+monsterBlocks.set('2,2,1', BLOCK.TORCH);
+assert.equal(hasTorchNearby(monsterWorld, 0.5, 1, 0.5), true);
+assert.equal(isDarkSpawnLocation(monsterWorld, 0.5, 1, 0.5, true), false, 'nearby torches suppress monster spawning');
+monsterBlocks.clear();
+monsterBlocks.set('0,4,0', BLOCK.STONE);
+assert.equal(isDarkSpawnLocation(monsterWorld, 0.5, 1, 0.5, false), true, 'covered caves remain dark during daylight');
+monsterBlocks.clear();
+for (const y of [1, 2]) monsterBlocks.set(`2,${y},0`, BLOCK.STONE);
+const monsterStart = new THREE.Vector3(0.5, 1, 0.5);
+const monsterGoal = new THREE.Vector3(4.5, 1, 0.5);
+const wallPath = findPath(monsterWorld, monsterStart, monsterGoal);
+assert.ok(wallPath.length > 4, 'monsters find a route around a wall');
+assert.ok(wallPath.every((point) => !(point.x === 2.5 && point.z === 0.5)), 'the route never enters the solid wall');
+const deathEvents = [];
+const manager = new MonsterManager(new THREE.Scene(), { onDeath: (entity) => deathEvents.push(entity.id) });
+manager.spawnTimer = 999;
+const monster = manager.spawnAt(monsterStart);
+assert.ok(monster);
+assert.equal(manager.raycast(new THREE.Vector3(0.5, 1.6, 2.5), new THREE.Vector3(0, 0, -1))?.entity, monster, 'crosshair raycasts can target monsters');
+assert.equal(manager.hit(monster, 4, monsterGoal).applied, 4);
+assert.equal(manager.hit(monster, 4, monsterGoal).applied, 4);
+assert.equal(manager.hit(monster, 4, monsterGoal).died, true, 'three wooden-sword hits defeat a monster');
+assert.deepEqual(deathEvents, [monster.id]);
+assert.equal(manager.entities.length, 0);
+const stoneTarget = manager.spawnAt(monsterStart);
+assert.equal(manager.hit(stoneTarget, 6, monsterGoal).applied, 6);
+assert.equal(manager.hit(stoneTarget, 6, monsterGoal).died, true, 'two stone-sword hits defeat a monster');
+manager.clear();
+
+const collisionManager = new MonsterManager(new THREE.Scene());
+collisionManager.spawnTimer = 999;
+const chasing = collisionManager.spawnAt(monsterStart);
+const attacks = [];
+for (let frame = 0; frame < 360; frame++) {
+  collisionManager.update(1 / 60, monsterWorld, monsterGoal, { night: true, onAttack: (damage) => attacks.push(damage) });
+  assert.ok(chasing.position.x < 2 || chasing.position.x > 2 || Math.abs(chasing.position.z - 0.5) > 0.35, 'chasing monsters cannot cross a solid wall');
+}
+assert.ok(chasing.position.distanceTo(monsterGoal) < 2.5, 'monsters navigate around walls and reach the player');
+assert.ok(attacks.length > 0 && attacks.every((damage) => damage === MONSTER.damage));
+monsterWorld.getSurfaceY = () => 3;
+monsterBlocks.set('0,4,0', BLOCK.STONE);
+const caveManager = new MonsterManager(new THREE.Scene());
+caveManager.spawnAt(monsterStart);
+caveManager.spawnTimer = 999;
+caveManager.update(0.1, monsterWorld, monsterGoal, { night: false });
+assert.equal(caveManager.entities.length, 1, 'covered cave monsters remain dangerous during daylight');
+monsterBlocks.delete('0,4,0');
+caveManager.update(0.1, monsterWorld, monsterGoal, { night: false });
+assert.equal(caveManager.entities.length, 0, 'daylight removes exposed surface monsters');
+caveManager.clear();
+monsterBlocks.clear();
+monsterBlocks.set('2,1,0', BLOCK.DOOR);
+monsterBlocks.set('2,2,0', BLOCK.DOOR);
+assert.ok(findPath(monsterWorld, monsterStart, monsterGoal).every((point) => !(point.x === 2.5 && point.z === 0.5)), 'closed doors block monster paths');
+monsterBlocks.delete('2,1,0');
+monsterBlocks.delete('2,2,0');
+assert.ok(findPath(monsterWorld, monsterStart, monsterGoal).some((point) => point.x === 2.5 && point.z === 0.5), 'opening the door restores a direct route');
+
+const sheepWorld = {
+  getBlock: () => BLOCK.GRASS,
+  getSurfaceY: () => 0,
+  blocksMovement: () => false,
+  canEntityFit: (x, y) => y >= 1,
+};
+const sheepDeaths = [];
+const sheepManager = new SheepManager(new THREE.Scene(), { onDeath: (entity) => sheepDeaths.push(entity.id) });
+const sheepA = sheepManager.spawnAt(new THREE.Vector3(0.5, 1, 0.5));
+const sheepB = sheepManager.spawnAt(new THREE.Vector3(2.5, 1, 0.5));
+assert.equal(sheepManager.feed(sheepA), true);
+assert.equal(sheepManager.feed(sheepB), true);
+sheepManager.update(31, sheepWorld, new THREE.Vector3(20, 1, 20), { daylight: true });
+assert.equal(sheepManager.entities.filter((entity) => entity.baby).length, 1, 'two wheat-fed adult sheep produce a lamb');
+const lamb = sheepManager.entities.find((entity) => entity.baby);
+sheepManager.update(181, sheepWorld, new THREE.Vector3(20, 1, 20), { daylight: true });
+assert.equal(lamb.baby, false, 'lambs grow into adults after three minutes');
+const restoredSheep = new SheepManager(new THREE.Scene());
+restoredSheep.restore(sheepManager.serialize());
+assert.equal(restoredSheep.entities.length, sheepManager.entities.length, 'sheep positions and growth survive save restoration');
+const savedLamb = sheepManager.spawnAt(new THREE.Vector3(5.5, 1, 5.5), true);
+assert.equal(savedLamb.baby, true);
+const woolCount = sheepManager.shear(sheepA);
+assert.ok(woolCount >= 1 && woolCount <= 3, 'adult sheep shear into one to three wool');
+assert.equal(sheepManager.shear(sheepA), 0, 'a sheep cannot be shared twice before regrowth');
+sheepManager.update(181, sheepWorld, new THREE.Vector3(20, 1, 20), { daylight: true });
+assert.equal(sheepA.sheared, false, 'shorn sheep regrow wool after three minutes');
+const shearedSave = new SheepManager(new THREE.Scene());
+sheepManager.shear(sheepA);
+shearedSave.restore(sheepManager.serialize());
+assert.equal(shearedSave.entities.find((entity) => Math.abs(entity.position.x - sheepA.position.x) < 0.01)?.sheared, true, 'sheared state survives restoration');
+assert.equal(sheepManager.hit(savedLamb, 6, new THREE.Vector3()).died, true, 'sheep can be defeated for food and wool');
+assert.deepEqual(sheepDeaths, [savedLamb.id]);
+sheepManager.clear();
+restoredSheep.clear();
+shearedSave.clear();
+
+const rangedShots = [];
+const skeletonManager = new MonsterManager(new THREE.Scene());
+const skeleton = skeletonManager.spawnAt(new THREE.Vector3(0.5, 1, -7.5), true);
+skeletonManager.spawnTimer = 999;
+skeletonManager.update(0.1, monsterWorld, monsterStart, { night: true, onRangedAttack: (entity, direction) => rangedShots.push({ entity, direction }) });
+assert.equal(rangedShots.length, 1, 'skeletons fire when they have line of sight');
+assert.equal(rangedShots[0].entity.ranged, true);
+skeletonManager.clear();
+
+const arrowHits = [];
+const recovered = [];
+const arrows = new ArrowManager(new THREE.Scene(), { onPlayerHit: (damage) => arrowHits.push(damage), onRecover: (arrow) => recovered.push(arrow) });
+const arrowWorld = { raycast: () => null };
+const arrowPlayer = new THREE.Vector3(0.5, 1, 0.5);
+arrows.shoot(new THREE.Vector3(0.5, 2.5, -5.5), new THREE.Vector3(0, 0, 1), 'skeleton');
+arrows.update(0.2, arrowWorld, arrowPlayer, null, null);
+arrows.update(0.2, arrowWorld, arrowPlayer, null, null);
+arrows.update(0.2, arrowWorld, arrowPlayer, null, null);
+assert.deepEqual(arrowHits, [4], 'skeleton arrows damage the player on contact');
+const targetManager = new MonsterManager(new THREE.Scene());
+const arrowTarget = targetManager.spawnAt(new THREE.Vector3(0.5, 1, -5.5));
+arrows.shoot(new THREE.Vector3(0.5, 2, 0.5), new THREE.Vector3(0, 0, -1), 'player', { damage: 8, speed: 30 });
+arrows.update(0.2, arrowWorld, arrowPlayer, targetManager, null);
+assert.equal(arrowTarget.health, 2, 'charged player arrows apply their configured damage');
+const blockedArrows = new ArrowManager(new THREE.Scene(), { onRecover: (arrow) => recovered.push(arrow) });
+blockedArrows.shoot(new THREE.Vector3(0.5, 1, 0.5), new THREE.Vector3(0, 0, -1), 'player');
+blockedArrows.update(0.1, { raycast: () => ({ distance: 0.5 }) }, arrowPlayer, targetManager, null);
+assert.equal(recovered.length, 1, 'player arrows are recoverable after hitting a block');
+targetManager.clear();
+arrows.clear();
+blockedArrows.clear();
+
+console.log('Logic tests passed: inventory, combat recipes, sheep breeding, arrows and skeletons, cave spawn rules, pathing, survival needs and item conservation.');

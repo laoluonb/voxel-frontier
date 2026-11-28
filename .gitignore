@@ -1,0 +1,7 @@
+node_modules/
+dist/
+outputs/
+work/*
+!work/*.test.mjs
+.DS_Store
+Thumbs.db
