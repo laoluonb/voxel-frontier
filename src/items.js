@@ -20,6 +20,8 @@ Object.assign(ITEMS, {
   charcoal: { id: 'charcoal', name: '木炭', type: 'material', fuel: 30, color: '#41403b', maxStack: 64 },
   emerald: { id: 'emerald', name: '绿宝石', type: 'material', color: '#35d071', maxStack: 64 },
   wheat: { id: 'wheat', name: '小麦', type: 'material', color: '#d2b84f', maxStack: 64 },
+  potato: { id: 'potato', name: '马铃薯', type: 'food', hunger: 1, saturation: 0.2, color: '#b8945c', maxStack: 64 },
+  baked_potato: { id: 'baked_potato', name: '烤马铃薯', type: 'food', hunger: 5, saturation: 6, color: '#c98f4f', maxStack: 64 },
   bread: { id: 'bread', name: '面包', type: 'food', hunger: 6, saturation: 7, color: '#c99349', maxStack: 64 },
   rotten_flesh: { id: 'rotten_flesh', name: '腐肉', type: 'food', hunger: 4, saturation: 0.5, color: '#8c5946', maxStack: 64 },
   raw_mutton: { id: 'raw_mutton', name: '生羊肉', type: 'food', hunger: 3, saturation: 2, color: '#c46d62', maxStack: 64 },
@@ -210,6 +212,7 @@ export const SMELTING = {
   raw_chicken: { result: 'cooked_chicken', time: 4 },
   raw_beef: { result: 'cooked_beef', time: 4 },
   raw_fish: { result: 'cooked_fish', time: 3 },
+  potato: { result: 'baked_potato', time: 3 },
 };
 
 export function recipeRequirements(recipe) {

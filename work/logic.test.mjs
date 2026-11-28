@@ -89,6 +89,7 @@ assert.equal(ITEMS.cooked_chicken.hunger, 6);
 assert.equal(SMELTING.raw_chicken.result, 'cooked_chicken');
 assert.equal(SMELTING.raw_beef.result, 'cooked_beef');
 assert.equal(SMELTING.raw_fish.result, 'cooked_fish');
+assert.equal(SMELTING.potato.result, 'baked_potato');
 
 const plankRecipe = RECIPES.find((recipe) => recipe.id === 'planks');
 assert.equal(canFitRecipe(grid(1, [[0, 'log']]), plankRecipe), true, 'array inventories still satisfy recipe checks');
@@ -547,6 +548,11 @@ const restoredBoats = new BoatManager(new THREE.Scene());
 restoredBoats.restore(boats.serialize());
 assert.equal(restoredBoats.entities.length, 1, 'boats survive save restoration');
 assert.ok(restoredBoats.entities[0].position.z > 0.5, 'restored boats keep their position');
+const unloadedBoatWorld = { isChunkLoaded: () => false, getBlock: () => BLOCK.AIR, canEntityFit: () => true };
+const unloadedBoatY = boat.position.y;
+boats.update(5, unloadedBoatWorld, new Set());
+assert.equal(boats.entities.length, 1, 'boats are not deleted while their chunk is unloaded');
+assert.equal(boat.position.y, unloadedBoatY, 'unloaded boats do not fall through air placeholders');
 boats.clear();
 restoredBoats.clear();
 
@@ -591,4 +597,4 @@ targetManager.clear();
 arrows.clear();
 blockedArrows.clear();
 
-console.log('Logic tests passed: inventory, exact crafting consumption, birch processing, diamond gear, cows and books, isolated enchantments, player XP, boats and fishing, charcoal torches, exploration maps and single-claim ruins, persistent animals, arrows and skeletons, cave spawn rules, pathing, survival needs and item conservation.');
+console.log('Logic tests passed: inventory, exact crafting consumption, birch processing, diamond gear, cows and books, isolated enchantments, player XP, unloaded boats, fishing, irrigation and potatoes, charcoal torches, exploration maps and single-claim ruins, persistent animals, arrows and skeletons, cave spawn rules, pathing, survival needs and item conservation.');

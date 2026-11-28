@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { createFurnaceState, tickFurnace, ITEMS, matchRecipe, recipeRequirements, consumeRecipeItems } from '../src/items.js';
+import { createFurnaceState, tickFurnace, ITEMS, matchRecipe, recipeRequirements, consumeRecipeItems, enchantmentField } from '../src/items.js';
 import { createFishingState } from '../src/fishing.js';
 
 function damageTestStack(stack) {
@@ -90,9 +90,14 @@ assert.match(source, /BLOCK\.ENCHANTING_TABLE\) openEnchant\(\)/, 'enchanting ta
 assert.match(source, /getEnchantLevel\(held, 'efficiency'\)/, 'efficiency enchants affect mining speed');
 assert.match(source, /inventory\.damageStack\(stack\)/, 'tool durability uses the unbreaking-aware damage path');
 assert.match(source, /addPlayerXp\(state\.survival, amount\)/, 'player experience is persisted through survival state');
+assert.match(source, /const events = tickSurvival\(state\.survival, delta, \{ moving: player\.moving, headUnderwater: false \}\);\s*if \(events\.includes\('drown'\)\)[\s\S]*?if \(state\.survival\.dead\) killPlayer/, 'starvation while riding a boat opens the normal death screen');
+assert.match(source, /function reelFishingRod\(\) \{\s*if \(state\.inventory\.heldItem\(\)\?\.tool !== 'fishing_rod'\)/, 'fishing cannot reel or damage a different held tool');
+assert.match(source, /addItem\(cursor\.id, cursor\.count, cursor\.durability, cursor\.enchantments\)/, 'returning a cursor stack preserves enchantments');
 assert.match(source, /state\.fishing\.active\) \{\s*reelFishingRod\(\);/, 'left-click reels an active fishing line');
 assert.match(source, /tool === 'fishing_rod'\) castOrReelFishing\(\)/, 'right-click casts or reels the fishing rod');
 assert.match(source, /addItem\('raw_fish', 1\)/, 'a successful fishing reel adds raw fish');
+assert.match(source, /function usePotato[\s\S]*?plantPotato/, 'potatoes can be planted on empty farmland');
+assert.match(source, /cropId === BLOCK\.POTATO[\s\S]*?spawnItemDrop\('potato'/, 'potato crops harvest potato items');
 assert.match(source, /boats: boatManager\.serialize\(\)/, 'boat state is included in world saves');
 assert.match(source, /boatManager\.restore\(save\?\.boats\)/, 'boat state is restored from world saves');
 assert.match(source, /state\.ridingBoat\) \{\s*if \(!boatManager\.entities\.includes\(state\.ridingBoat\)\)/, 'riding boats are validated before controlling the player');
@@ -385,7 +390,7 @@ const interactSection = source.slice(source.indexOf('function interactBlock'), s
 const anvilState = {
   target: { type: 'block', id: 30 },
   inventory: {
-    slots: [{ id: 'stone_hoe', count: 1, durability: ITEMS.stone_hoe.durability }, { id: 'iron_ingot', count: 1, durability: null }],
+    slots: [{ id: 'stone_hoe', count: 1, durability: ITEMS.stone_hoe.durability, enchantments: { unbreaking: 1 } }, { id: 'iron_ingot', count: 1, durability: null }],
     selected: 0,
     armor: [null, null, null, null],
     countItem(id) { return this.slots.filter((stack) => stack?.id === id).reduce((sum, stack) => sum + stack.count, 0); },
@@ -403,11 +408,13 @@ const anvilState = {
   saveDirty: false,
 };
 const anvilToasts = [];
-const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'useHoe', 'useWheatSeeds', 'useBucket', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'sleepInBed', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
+const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'enchantmentField', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBucket', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'sleepInBed', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
   anvilState,
   { ANVIL: 30 },
   { 30: { interactive: true } },
   ITEMS,
+  enchantmentField,
+  () => false,
   () => false,
   () => false,
   () => false,
@@ -421,7 +428,7 @@ const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'useHoe'
   () => {},
 );
 assert.equal(interactBlock(), true);
-assert.deepEqual(anvilState.inventory.slots[0], { id: 'iron_hoe', count: 1, durability: ITEMS.iron_hoe.durability }, 'an anvil upgrades a stone hoe to a full-durability iron hoe');
+assert.deepEqual(anvilState.inventory.slots[0], { id: 'iron_hoe', count: 1, durability: ITEMS.iron_hoe.durability, enchantments: { unbreaking: 1 } }, 'an anvil upgrades a stone hoe to a full-durability iron hoe and preserves enchantments');
 assert.equal(anvilState.inventory.slots[1], null, 'the upgrade consumes exactly one iron ingot');
 assert.equal(anvilState.saveDirty, true);
 anvilState.inventory.slots[0] = { id: 'diamond_sword', count: 1, durability: 100 };
@@ -646,7 +653,7 @@ placeBlock();
 assert.deepEqual(placementWrites, [], 'a crop-occupied placement cell is never overwritten');
 assert.equal(placementBlocks.get('1,10,1'), placementBlock.WHEAT, 'a blocked placement preserves the wheat');
 assert.equal(placementState.inventory.slots[0].count, 2, 'a blocked placement does not consume the held block');
-assert.deepEqual(placementMessages.at(-1), ['这里种着小麦，请先收割再放置方块', 'error'], 'a crop-occupied placement explains why right-click did nothing');
+assert.deepEqual(placementMessages.at(-1), ['这里种着作物，请先收割再放置方块', 'error'], 'a crop-occupied placement explains why right-click did nothing');
 placementBlocks.set('1,10,1', placementBlock.STONE);
 placeBlock();
 assert.deepEqual(placementMessages.at(-1), ['预定位置被方块占用，无法放置', 'error'], 'other occupied placement cells also report the conflict');

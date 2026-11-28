@@ -104,6 +104,7 @@ export class BoatManager {
   update(delta, world, keys, active = true) {
     if (!active || delta <= 0) return;
     for (const entity of [...this.entities]) {
+      if (world.isChunkLoaded && !world.isChunkLoaded(entity.position.x, entity.position.z)) continue;
       const occupied = this.occupiedId === entity.id;
       const inWater = world.getBlock(Math.floor(entity.position.x), Math.floor(entity.position.y), Math.floor(entity.position.z)) === BLOCK.WATER
         || world.getBlock(Math.floor(entity.position.x), Math.floor(entity.position.y - 0.2), Math.floor(entity.position.z)) === BLOCK.WATER;

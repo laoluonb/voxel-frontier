@@ -81,6 +81,7 @@ export const BLOCK = Object.freeze({
   BIRCH_PLANKS: 50,
   BIRCH_SAPLING: 51,
   ENCHANTING_TABLE: 52,
+  POTATO: 53,
 });
 
 export const BLOCKS = {
@@ -136,6 +137,7 @@ export const BLOCKS = {
   [BLOCK.BIRCH_PLANKS]: { name: '白桦木板', key: 'birch_planks', tiles: [38, 38, 38, 38, 38, 38], color: '#c8b487', hardness: 1, tool: 'axe' },
   [BLOCK.BIRCH_SAPLING]: { name: '白桦树苗', key: 'birch_sapling', tiles: [39, 39, 39, 39, 39, 39], color: '#6f9b52', hardness: 0.05, solid: false },
   [BLOCK.ENCHANTING_TABLE]: { name: '附魔台', key: 'enchanting_table', tiles: [40, 40, 40, 40, 40, 40], color: '#6d3f8f', hardness: 2.5, tool: 'pickaxe', tier: 1, interactive: true },
+  [BLOCK.POTATO]: { name: '马铃薯', key: 'potato', item: false, solid: false, transparent: true, tiles: [27, 27, 27, 27, 27, 27], color: '#b8945c', hardness: 0.05 },
 };
 
 function isSaplingBlock(id) {
@@ -663,6 +665,14 @@ function createDecorationTexture(flower = false) {
     ctx.fillRect(9, 9, 5, 3);
     ctx.fillRect(18, 15, 5, 3);
     ctx.fillRect(9, 23, 5, 3);
+  } else if (flower === 'potato') {
+    ctx.fillStyle = '#4f7f3c';
+    ctx.fillRect(15, 7, 3, 24);
+    ctx.fillRect(8, 13, 7, 4);
+    ctx.fillRect(18, 18, 7, 4);
+    ctx.fillStyle = '#b8945c';
+    ctx.fillRect(11, 24, 5, 4);
+    ctx.fillRect(19, 26, 5, 4);
   } else if (flower === 'wheat') {
     ctx.fillStyle = '#b69b43';
     ctx.fillRect(14, 7, 3, 25);
@@ -728,7 +738,7 @@ export class VoxelWorld {
     this.opaqueMaterial = new THREE.MeshStandardMaterial({ map: this.atlas, vertexColors: true, roughness: 0.94, metalness: 0, alphaTest: 0.45 });
     this.transparentMaterial = new THREE.MeshStandardMaterial({ map: this.atlas, vertexColors: true, roughness: 0.45, transparent: true, opacity: 0.82, depthWrite: false, alphaTest: 0.02, side: THREE.DoubleSide });
     this.decorationGeometry = this.createDecorationGeometry();
-    this.decorationMaterials = [false, true, 'wheat', 'seedling', 'brown_mushroom', 'red_mushroom', 'sugarcane'].map((flower) => new THREE.MeshLambertMaterial({
+    this.decorationMaterials = [false, true, 'wheat', 'seedling', 'brown_mushroom', 'red_mushroom', 'sugarcane', 'potato'].map((flower) => new THREE.MeshLambertMaterial({
       map: createDecorationTexture(flower),
       alphaTest: 0.5,
       side: THREE.DoubleSide,
@@ -1396,7 +1406,7 @@ export class VoxelWorld {
     if (this.chunks.has(this.chunkKey(cx, cz))) {
       for (let y = WORLD_HEIGHT - 1; y >= 0; y--) {
         const id = this.getBlock(x, y, z);
-        if (id && id !== BLOCK.WATER && id !== BLOCK.TORCH && id !== BLOCK.WHEAT) return y;
+        if (id && id !== BLOCK.WATER && id !== BLOCK.TORCH && id !== BLOCK.WHEAT && id !== BLOCK.POTATO) return y;
       }
     }
     return this.terrainHeight(x, z);
@@ -1649,7 +1659,7 @@ export class VoxelWorld {
     } else if (id !== BLOCK.WATER) this.activeWater.delete(stateKey);
     this.recordEdit(x, y, z, id);
     const cropKey = `${x},${y},${z}`;
-    if (id === BLOCK.WHEAT) {
+    if (id === BLOCK.WHEAT || id === BLOCK.POTATO) {
       if (Number.isFinite(options.cropGrowth)) this.cropGrowth.set(cropKey, clamp(options.cropGrowth, 0, CROP_GROWTH_SECONDS));
       else if (!this.cropGrowth.has(cropKey)) this.cropGrowth.set(cropKey, CROP_GROWTH_SECONDS);
     } else {
@@ -1738,6 +1748,10 @@ export class VoxelWorld {
     return this.setBlock(x, y, z, BLOCK.WHEAT, { cropGrowth: 0 });
   }
 
+  plantPotato(x, y, z) {
+    return this.setBlock(x, y, z, BLOCK.POTATO, { cropGrowth: 0 });
+  }
+
   getCropGrowth(x, y, z) {
     return this.cropGrowth.get(`${x},${y},${z}`) ?? CROP_GROWTH_SECONDS;
   }
@@ -1752,16 +1766,27 @@ export class VoxelWorld {
       : 0.55 + hash2(x, y, this.seed + 605) * 0.15;
   }
 
+  isFarmlandHydrated(x, y, z) {
+    if (this.getBlock(x, y, z) !== BLOCK.FARMLAND) return false;
+    for (let dz = -4; dz <= 4; dz++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        if (this.getBlock(x + dx, y, z + dz) === BLOCK.WATER || this.getBlock(x + dx, y - 1, z + dz) === BLOCK.WATER) return true;
+      }
+    }
+    return false;
+  }
+
   updateCrops(delta) {
     if (!Number.isFinite(delta) || delta <= 0) return 0;
     const maturedChunks = new Set();
     let matured = 0;
     for (const [key, growth] of this.cropGrowth) {
       if (growth >= CROP_GROWTH_SECONDS) continue;
-      const next = Math.min(CROP_GROWTH_SECONDS, growth + delta);
+      const [x, y, z] = key.split(',').map(Number);
+      const growthRate = this.isFarmlandHydrated(x, y - 1, z) ? 1 : 0.25;
+      const next = Math.min(CROP_GROWTH_SECONDS, growth + delta * growthRate);
       this.cropGrowth.set(key, next);
       if (next < CROP_GROWTH_SECONDS) continue;
-      const [x, , z] = key.split(',').map(Number);
       const chunkKey = this.chunkKey(...this.chunkCoords(x, z));
       if (this.chunks.has(chunkKey)) maturedChunks.add(chunkKey);
       matured++;
@@ -1871,7 +1896,7 @@ export class VoxelWorld {
           const x = startX + lx;
           const z = startZ + lz;
           const id = data[this.index(lx, y, lz)];
-          if (!id || id === BLOCK.WHEAT || id === BLOCK.DOOR || id === BLOCK.LADDER || id === BLOCK.BROWN_MUSHROOM || id === BLOCK.RED_MUSHROOM || id === BLOCK.SUGARCANE || BLOCKS[id]?.shape) continue;
+          if (!id || id === BLOCK.WHEAT || id === BLOCK.POTATO || id === BLOCK.DOOR || id === BLOCK.LADDER || id === BLOCK.BROWN_MUSHROOM || id === BLOCK.RED_MUSHROOM || id === BLOCK.SUGARCANE || BLOCKS[id]?.shape) continue;
           const definition = BLOCKS[id];
           for (let faceIndex = 0; faceIndex < FACES.length; faceIndex++) {
             const face = FACES[faceIndex];
@@ -2007,7 +2032,7 @@ export class VoxelWorld {
       } else if (id === BLOCK.SUGARCANE && !solidOnly) {
         const near = this.rayBoxDistance(origin, direction, { x: x + 0.5, y: y + 0.5, z: z + 0.5, halfX: 0.22, halfY: 0.5, halfZ: 0.22 }, distance, Math.min(maxDistance, maxX, maxY, maxZ));
         if (near !== null) return { type: 'block', x, y, z, id, previous, distance: near };
-      } else if (id === BLOCK.WHEAT && !solidOnly) {
+      } else if ((id === BLOCK.WHEAT || id === BLOCK.POTATO) && !solidOnly) {
         const cropScale = this.getCropScale(x, y, z);
         const halfWidth = 0.85 * Math.SQRT1_2 * cropScale;
         const halfHeight = 0.85 * cropScale;
@@ -2230,7 +2255,7 @@ export class VoxelWorld {
   }
 
   buildChunkDecorations(cx, cz, group) {
-    const placements = [[], [], [], [], [], [], []];
+    const placements = [[], [], [], [], [], [], [], []];
     const doors = [];
     const ladders = [];
     const shapes = [];
@@ -2262,9 +2287,9 @@ export class VoxelWorld {
             placements[id === BLOCK.BROWN_MUSHROOM ? 4 : 5].push({ x, y: cropY, z, rotation: hash2(x, cropY, this.seed + 605) * Math.PI, scale: 0.75 });
             continue;
           }
-          if (id !== BLOCK.WHEAT || this.getBlock(x, cropY - 1, z) !== BLOCK.FARMLAND) continue;
+          if ((id !== BLOCK.WHEAT && id !== BLOCK.POTATO) || this.getBlock(x, cropY - 1, z) !== BLOCK.FARMLAND) continue;
           const mature = this.isCropMature(x, cropY, z);
-          const type = mature ? 2 : 3;
+          const type = id === BLOCK.POTATO ? 7 : mature ? 2 : 3;
           placements[type].push({ x, y: cropY, z, rotation: hash2(x, cropY, this.seed + 604) * Math.PI, scale: this.getCropScale(x, cropY, z) });
         }
         if (this.getBlock(x, y, z) !== BLOCK.GRASS || this.getBlock(x, y + 1, z)) continue;
@@ -2849,7 +2874,7 @@ export class VoxelWorld {
         const [x, y, z, growth] = entry;
         if (![x, y, z].every(Number.isInteger) || !this.inBounds(x, y, z) || !Number.isFinite(growth) || growth < 0) continue;
         const key = `${x},${y},${z}`;
-        if (this.edits.has(key) && this.edits.get(key) !== BLOCK.WHEAT) continue;
+        if (this.edits.has(key) && this.edits.get(key) !== BLOCK.WHEAT && this.edits.get(key) !== BLOCK.POTATO) continue;
         this.cropGrowth.set(key, clamp(growth, 0, CROP_GROWTH_SECONDS));
       }
     }

@@ -23,7 +23,7 @@ const smoothstep = (min, max, value) => {
 };
 const CREATIVE_BLOCKS = Object.values(ITEMS).filter((item) => item.type === 'block');
 const CREATIVE_TOOLS = Object.values(ITEMS).filter((item) => item.type === 'tool');
-const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'raw_chicken', 'cooked_chicken', 'raw_beef', 'cooked_beef', 'raw_fish', 'cooked_fish', 'leather', 'book', 'feather', 'flint', 'string', 'charcoal', 'map', 'boat', 'wool', 'oak_sapling', 'birch_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
+const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'potato', 'baked_potato', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'raw_chicken', 'cooked_chicken', 'raw_beef', 'cooked_beef', 'raw_fish', 'cooked_fish', 'leather', 'book', 'feather', 'flint', 'string', 'charcoal', 'map', 'boat', 'wool', 'oak_sapling', 'birch_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
 const CREATIVE_EQUIPMENT = ['wooden_sword', 'stone_sword', 'iron_sword', 'diamond_sword', 'ruin_blade', 'bow', 'shield', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots', 'diamond_helmet', 'diamond_chestplate', 'diamond_leggings', 'diamond_boots'].map((id) => ITEMS[id]);
 const renderCreativeCards = (items) => items.map((item) => `<button class="recipe-card creative-card ${state.selectedCreativeItem === item.id ? 'active' : ''}" data-creative="${item.id}"><img src="${getItemIcon(item.id)}" alt=""><div><strong>${item.name}</strong><small>无限${item.type === 'tool' ? '工具' : '材料'}</small></div><span>+${Math.min(64, item.maxStack)}</span></button>`).join('');
 
@@ -855,7 +855,10 @@ function updatePlayer(delta) {
       player.moving = keys.has('KeyW') || keys.has('KeyS') || keys.has('KeyA') || keys.has('KeyD');
       player.grounded = true;
       player.attackTimer = Math.max(0, player.attackTimer - delta);
-      tickSurvival(state.survival, delta, { moving: player.moving, headUnderwater: false });
+      const events = tickSurvival(state.survival, delta, { moving: player.moving, headUnderwater: false });
+      if (events.includes('drown')) toast('氧气耗尽，正在溺水', 'error');
+      if (events.includes('starve')) toast('饥饿过度，生命正在流失', 'error');
+      if (state.survival.dead) killPlayer(state.survival.deathReason);
       updateCamera(delta);
       return;
     }
@@ -1324,8 +1327,9 @@ function breakBlock() {
   const held = state.inventory.heldItem();
   const canHarvest = canHarvestDefinition(definition, held);
   const cropAbove = target.id === BLOCK.FARMLAND ? state.world.getBlock(target.x, target.y + 1, target.z) : BLOCK.AIR;
-  const cropStage = target.id === BLOCK.WHEAT || cropAbove === BLOCK.WHEAT;
-  const cropY = target.id === BLOCK.WHEAT ? target.y : target.y + 1;
+  const cropId = target.id === BLOCK.WHEAT || target.id === BLOCK.POTATO ? target.id : cropAbove;
+  const cropStage = cropId === BLOCK.WHEAT || cropId === BLOCK.POTATO;
+  const cropY = target.id === BLOCK.FARMLAND ? target.y + 1 : target.y;
   const cropMature = cropStage && state.world.isCropMature(target.x, cropY, target.z);
   const doorPair = target.id === BLOCK.DOOR ? state.world.getDoorPair(target.x, target.y, target.z) : [];
   const caneParts = [];
@@ -1342,22 +1346,26 @@ function breakBlock() {
   for (const part of doorPair) {
     if (part.x !== target.x || part.y !== target.y || part.z !== target.z) state.world.setBlock(part.x, part.y, part.z, BLOCK.AIR);
   }
-  if (target.id === BLOCK.FARMLAND && cropAbove === BLOCK.WHEAT) {
+  if (target.id === BLOCK.FARMLAND && cropStage) {
     state.world.setBlock(target.x, target.y + 1, target.z, BLOCK.AIR);
   }
   spawnParticles(target.x, target.y, target.z, definition.color);
   playSound('break');
   if (cropStage && (state.mode === 'survival' || state.mode === 'creative')) {
-    if (cropMature) {
-      spawnItemDrop('wheat', 2, target.x, cropY, target.z);
-      if (state.mode === 'survival' && Math.random() < 0.45) spawnItemDrop('wheat_seeds', 1, target.x, cropY, target.z);
+    if (cropId === BLOCK.WHEAT) {
+      if (cropMature) {
+        spawnItemDrop('wheat', 2, target.x, cropY, target.z);
+        if (state.mode === 'survival' && Math.random() < 0.45) spawnItemDrop('wheat_seeds', 1, target.x, cropY, target.z);
+      }
+      spawnItemDrop('wheat_seeds', 1, target.x, cropY, target.z);
+    } else {
+      spawnItemDrop('potato', cropMature ? 1 + Math.floor(Math.random() * 3) : 1, target.x, cropY, target.z);
     }
-    spawnItemDrop('wheat_seeds', 1, target.x, cropY, target.z);
   }
   const dropId = held?.tool === 'shears' && target.id === BLOCK.LEAVES ? 'leaves'
     : definition.drop === undefined ? definition.key : definition.drop;
-  if (state.mode === 'survival' && canHarvest && dropId && target.id !== BLOCK.WHEAT) spawnItemDrop(dropId, target.id === BLOCK.SUGARCANE ? caneParts.length : definition.dropCount || 1, target.x, target.y, target.z);
-  if (state.mode === 'survival' && canHarvest && definition.extraDrops && target.id !== BLOCK.WHEAT) {
+  if (state.mode === 'survival' && canHarvest && dropId && target.id !== BLOCK.WHEAT && target.id !== BLOCK.POTATO) spawnItemDrop(dropId, target.id === BLOCK.SUGARCANE ? caneParts.length : definition.dropCount || 1, target.x, target.y, target.z);
+  if (state.mode === 'survival' && canHarvest && definition.extraDrops && target.id !== BLOCK.WHEAT && target.id !== BLOCK.POTATO) {
     for (const drop of definition.extraDrops) {
       if (drop.chance !== undefined && Math.random() >= drop.chance) continue;
       spawnItemDrop(drop.id, drop.count, target.x, target.y, target.z);
@@ -1416,7 +1424,7 @@ function placeBlock() {
   if (!state.world.inBounds(x, y, z)) return;
   const occupant = state.world.getBlock(x, y, z);
   if (![BLOCK.AIR, BLOCK.WATER].includes(occupant)) {
-    toast(occupant === BLOCK.WHEAT ? '这里种着小麦，请先收割再放置方块' : '预定位置被方块占用，无法放置', 'error');
+    toast(occupant === BLOCK.WHEAT || occupant === BLOCK.POTATO ? '这里种着作物，请先收割再放置方块' : '预定位置被方块占用，无法放置', 'error');
     return;
   }
   if (blockIntersectsPlayer(x, y, z)) return;
@@ -1511,7 +1519,29 @@ function useHoe() {
   spawnParticles(target.x, target.y, target.z, '#8a6245', 6);
   playSound('place');
   state.saveDirty = true;
-  toast('已开垦为耕地，可以播种小麦了');
+  toast('已开垦为耕地，可以播种小麦或马铃薯了');
+  refreshHotbar();
+  updateTarget();
+  return true;
+}
+
+function usePotato() {
+  const stack = state.inventory.slots[state.inventory.selected];
+  if (stack?.id !== 'potato') return false;
+  const target = state.target;
+  if (target?.type !== 'block' || target.id !== BLOCK.FARMLAND) return false;
+  const y = target.y + 1;
+  if (!state.world.inBounds(target.x, y, target.z)) return false;
+  if (state.world.getBlock(target.x, y, target.z) !== BLOCK.AIR) {
+    toast('请先收割这块耕地上的作物');
+    return true;
+  }
+  if (!state.world.plantPotato(target.x, y, target.z)) return false;
+  if (state.mode !== 'creative') state.inventory.consumeSelected();
+  spawnParticles(target.x, y, target.z, '#b8945c', 5);
+  playSound('place');
+  state.saveDirty = true;
+  toast('已种下马铃薯幼苗');
   refreshHotbar();
   updateTarget();
   return true;
@@ -1603,6 +1633,13 @@ function castOrReelFishing() {
 }
 
 function reelFishingRod() {
+  if (state.inventory.heldItem()?.tool !== 'fishing_rod') {
+    reelFishing(state.fishing);
+    bobberMesh.visible = false;
+    fishingLine.visible = false;
+    toast('已收起鱼竿，本次没有钓到鱼');
+    return;
+  }
   const result = reelFishing(state.fishing);
   bobberMesh.visible = false;
   fishingLine.visible = false;
@@ -1626,6 +1663,13 @@ function reelFishingRod() {
 
 function updateFishingScene(delta) {
   if (!state.fishing.active) return;
+  if (state.inventory.heldItem()?.tool !== 'fishing_rod') {
+    reelFishing(state.fishing);
+    bobberMesh.visible = false;
+    fishingLine.visible = false;
+    toast('已收起鱼竿，本次没有钓到鱼');
+    return;
+  }
   const events = updateFishing(state.fishing, delta);
   if (events.includes('bite')) {
     toast('鱼咬钩了！快按左键收线');
@@ -1721,6 +1765,7 @@ function interactBlock() {
     return true;
   }
   if (useHoe()) return true;
+  if (usePotato()) return true;
   if (useWheatSeeds()) return true;
   if (useBucket()) return true;
   const definition = BLOCKS[state.target.id];
@@ -1745,7 +1790,7 @@ function interactBlock() {
     const output = upgrades[stack?.id];
     if (output && state.inventory.countItem('iron_ingot') >= 1) {
       state.inventory.removeItem('iron_ingot', 1);
-      state.inventory.slots[state.inventory.selected] = { id: output, count: 1, durability: ITEMS[output].durability };
+      state.inventory.slots[state.inventory.selected] = { id: output, count: 1, durability: ITEMS[output].durability, ...enchantmentField(stack.enchantments) };
       state.saveDirty = true;
       toast(`${ITEMS[stack.id].name}已改造成${ITEMS[output].name}`);
       playSound('pickup');
@@ -1863,7 +1908,7 @@ function dropHeldItem() {
 function returnCursorItem() {
   const cursor = state.inventory.cursor;
   if (!cursor) return;
-  const leftover = state.inventory.addItem(cursor.id, cursor.count, cursor.durability);
+  const leftover = state.inventory.addItem(cursor.id, cursor.count, cursor.durability, cursor.enchantments);
   if (leftover) {
     spillItemStack(cursor.id, leftover, player.position.x, player.position.y, player.position.z, cursor.durability, cursor.enchantments);
     toast('背包已满，手持物品已掉落在身边', 'error');
@@ -1877,7 +1922,7 @@ function returnCraftItems() {
   for (let index = 0; index < 9; index++) {
     const stack = state.craftSlots[index];
     if (!stack) continue;
-    const leftover = state.inventory.addItem(stack.id, stack.count, stack.durability);
+    const leftover = state.inventory.addItem(stack.id, stack.count, stack.durability, stack.enchantments);
     if (leftover) {
       spillItemStack(stack.id, leftover, player.position.x, player.position.y, player.position.z, stack.durability, stack.enchantments);
       spilled = true;

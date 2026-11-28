@@ -321,6 +321,7 @@ assert.equal(solidOnlyTarget?.id, BLOCK.STONE, 'solid-only raycasts ignore wheat
 const growthWorld = new VoxelWorld(new THREE.Scene(), 20261128);
 growthWorld.updateChunks(new THREE.Vector3(0.5, 80, 0.5), true);
 assert.equal(growthWorld.setBlock(4, 80, 4, BLOCK.FARMLAND), true);
+assert.equal(growthWorld.setBlock(5, 80, 4, BLOCK.WATER), true);
 assert.equal(growthWorld.plantWheat(4, 81, 4), true);
 assert.equal(growthWorld.getCropGrowth(4, 81, 4), 0, 'new wheat starts as a seedling');
 assert.equal(growthWorld.isCropMature(4, 81, 4), false);
@@ -336,6 +337,7 @@ assert.equal(sleepGrowthWorld.getCropGrowth(7, 12, 9), CROP_GROWTH_SECONDS, 'sle
 const growthSave = growthWorld.encodeData();
 const restoredGrowthWorld = new VoxelWorld(new THREE.Scene(), 20261128, 1);
 restoredGrowthWorld.loadData(growthSave);
+restoredGrowthWorld.updateChunks(new THREE.Vector3(0.5, 80, 0.5), true);
 assert.equal(restoredGrowthWorld.isCropMature(4, 81, 4), true, 'mature growth survives a save');
 restoredGrowthWorld.cropGrowth.set('4,81,4', 45);
 assert.equal(restoredGrowthWorld.updateCrops(15), 0);
@@ -351,6 +353,25 @@ assert.equal(legacyCropWorld.isCropMature(4, 81, 4), true, 'old saves with wheat
 legacyCropWorld.updateChunks(new THREE.Vector3(0.5, 80, 0.5), true);
 assert.equal(legacyCropWorld.setBlock(4, 81, 4, BLOCK.AIR), true);
 assert.equal(legacyCropWorld.cropGrowth.has('4,81,4'), false, 'removing wheat clears its growth metadata');
+
+const irrigationWorld = new VoxelWorld(new THREE.Scene(), 20261128);
+irrigationWorld.updateChunks(new THREE.Vector3(0.5, 80, 0.5), true);
+irrigationWorld.setBlock(2, 80, 2, BLOCK.FARMLAND);
+irrigationWorld.setBlock(3, 80, 2, BLOCK.WATER);
+irrigationWorld.plantPotato(2, 81, 2);
+irrigationWorld.setBlock(10, 80, 10, BLOCK.FARMLAND);
+irrigationWorld.plantPotato(10, 81, 10);
+assert.equal(irrigationWorld.isFarmlandHydrated(2, 80, 2), true, 'water within four blocks hydrates farmland');
+assert.equal(irrigationWorld.isFarmlandHydrated(10, 80, 10), false, 'dry farmland is not hydrated');
+irrigationWorld.updateCrops(30);
+assert.equal(irrigationWorld.getCropGrowth(2, 81, 2), 30, 'hydrated potatoes grow at full speed');
+assert.equal(irrigationWorld.getCropGrowth(10, 81, 10), 7.5, 'dry potatoes grow at one quarter speed');
+const potatoSave = irrigationWorld.encodeData();
+const restoredPotato = new VoxelWorld(new THREE.Scene(), 20261128);
+restoredPotato.loadData(potatoSave);
+restoredPotato.updateChunks(new THREE.Vector3(0.5, 80, 0.5), true);
+assert.equal(restoredPotato.getCropGrowth(2, 81, 2), 30, 'potato growth survives save restoration');
+assert.equal(restoredPotato.getBlock(2, 81, 2), BLOCK.POTATO, 'potato crops remain planted after restoration');
 
 const conflictWorld = new VoxelWorld(new THREE.Scene(), 20261127);
 const conflictVillage = conflictWorld.findNearestVillage(0, 0);
@@ -698,4 +719,4 @@ assert.equal(BLOCKS[BLOCK.BIRCH_LEAVES].drop, 'birch_sapling', 'birch leaves rep
 assert.equal(BLOCKS[BLOCK.ENCHANTING_TABLE].interactive, true, 'the enchanting table is an interactive world block');
 assert.equal(restoredDoors.canEntityFit(4.5, 80, 0.5, 0.29, 1.72), true);
 
-console.log('World tests passed: infinite terrain, birch forests and saplings, villages, valid-only ruins, streaming, v3 saves, crops, sugarcane regrowth, stateful two-voxel doors, ladders, saplings, slabs/stairs/fences/gates with shape collision and raycasts, finite water flow, recession and persistence.');
+console.log('World tests passed: infinite terrain, birch forests and saplings, villages, valid-only ruins, streaming, v3 saves, irrigated crops and potatoes, sugarcane regrowth, stateful two-voxel doors, ladders, saplings, slabs/stairs/fences/gates with shape collision and raycasts, finite water flow, recession and persistence.');
