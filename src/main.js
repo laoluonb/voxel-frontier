@@ -1,7 +1,7 @@
 import './style.css';
 import * as THREE from 'three';
 import { VoxelWorld, BLOCK, BLOCKS, WORLD_HEIGHT, TERRAIN_OFFSET, CHUNK_SIZE, VIEW_DISTANCE } from './world.js';
-import { ITEMS, RECIPES, SMELTING, Inventory, matchRecipe, recipeRequirements, canFitRecipe, createFurnaceState, tickFurnace, getItemIcon, splitItemStack, mergeItemDrop } from './items.js';
+import { ITEMS, RECIPES, SMELTING, Inventory, matchRecipe, recipeRequirements, consumeRecipeItems, canFitRecipe, createFurnaceState, tickFurnace, getItemIcon, splitItemStack, mergeItemDrop } from './items.js';
 import { VILLAGER_PROFESSIONS, VILLAGER_OFFERS, TRADE_LEVEL_NAMES, TRADE_LEVEL_XP, getVillagerOffers, getTradeStatus, executeVillagerTrade, getWarehouseIronPickaxeOrder, getWarehouseIronPickaxeOrderStatus, executeWarehouseIronPickaxeOrder } from './trading.js';
 import { createSurvivalState, damageSurvival, healSurvival, eatFood, fallDamage, tickSurvival, MAX_HEALTH, MAX_HUNGER, MAX_OXYGEN } from './survival.js';
 import { MonsterManager, MONSTER } from './monsters.js';
@@ -9,6 +9,7 @@ import { SheepManager, SHEEP, ChickenManager, CHICKEN } from './animals.js';
 import { ArrowManager } from './projectiles.js';
 import { VILLAGE_QUEST, REBUILD_QUEST_ID, QUEST_DEFINITIONS, REBUILD_OPTIONS, getActiveQuest, getVillageMineEntrance, getVillageQuestVillage, getVillageQuestStatus, getVillageQuestObjective, acceptVillageQuest, completeVillageQuest, advanceVillageQuest, useExistingIronIngot, chooseVillageRebuild, addQuestLog } from './quest.js';
 import { loadWorldLibrary, getWorldSave, saveWorld, createWorldSlot, deleteWorldSlot, setLastPlayedWorld, WorldSaveConflictError, WorldSaveDeletedError } from './saves.js';
+import { createExplorationState, restoreExplorationState, recordExploredChunk, discoverNearbyRuins, buildMapView } from './exploration.js';
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
@@ -20,8 +21,8 @@ const smoothstep = (min, max, value) => {
 };
 const CREATIVE_BLOCKS = Object.values(ITEMS).filter((item) => item.type === 'block');
 const CREATIVE_TOOLS = Object.values(ITEMS).filter((item) => item.type === 'tool');
-const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'raw_chicken', 'cooked_chicken', 'feather', 'flint', 'string', 'wool', 'oak_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
-const CREATIVE_EQUIPMENT = ['wooden_sword', 'stone_sword', 'iron_sword', 'bow', 'shield', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'].map((id) => ITEMS[id]);
+const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'raw_chicken', 'cooked_chicken', 'feather', 'flint', 'string', 'charcoal', 'map', 'wool', 'oak_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
+const CREATIVE_EQUIPMENT = ['wooden_sword', 'stone_sword', 'iron_sword', 'ruin_blade', 'bow', 'shield', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'].map((id) => ITEMS[id]);
 const renderCreativeCards = (items) => items.map((item) => `<button class="recipe-card creative-card ${state.selectedCreativeItem === item.id ? 'active' : ''}" data-creative="${item.id}"><img src="${getItemIcon(item.id)}" alt=""><div><strong>${item.name}</strong><small>无限${item.type === 'tool' ? '工具' : '材料'}</small></div><span>+${Math.min(64, item.maxStack)}</span></button>`).join('');
 
 const ui = {
@@ -51,6 +52,9 @@ const ui = {
   craftOutput: $('#craft-output'),
   recipeList: $('#recipe-list'),
   recipeBook: $('#recipe-book'),
+  map: $('#map-screen'),
+  mapGrid: $('#map-grid'),
+  mapSummary: $('#map-summary'),
   tooltip: $('#tooltip'),
   importFile: $('#import-file'),
 };
@@ -87,6 +91,8 @@ const state = {
   chests: new Map(),
   activeChestKey: null,
   respawn: null,
+  exploration: createExplorationState(),
+  exploredChunk: '',
   activeTraderKey: null,
   timeOfDay: 0.34,
   day: 1,
@@ -455,6 +461,8 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
     ? { x: save.deathLocation.x, y: save.deathLocation.y, z: save.deathLocation.z }
     : null;
   state.navigation = { death: save?.navigation?.death !== false, bed: save?.navigation?.bed !== false };
+  state.exploration = restoreExplorationState(save?.exploration);
+  state.exploredChunk = '';
   state.day = save ? Math.max(1, Number(save.day) || 1) : 1;
   state.world = new VoxelWorld(scene, state.seedNumber, state.day);
   state.inventory = new Inventory();
@@ -512,6 +520,11 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
     player.pitch = -0.12;
   }
   state.world.updateChunks(player.position, true);
+  const startChunkX = Math.floor(player.position.x / CHUNK_SIZE);
+  const startChunkZ = Math.floor(player.position.z / CHUNK_SIZE);
+  if (recordExploredChunk(state.exploration, startChunkX, startChunkZ)) state.saveDirty = true;
+  if (discoverNearbyRuins(state.exploration, state.seedNumber, player.position.x, player.position.z)) state.saveDirty = true;
+  state.exploredChunk = `${startChunkX},${startChunkZ}`;
   sheepManager.restore(save?.animals);
   chickenManager.restore(save?.chickens);
   if (state.world.ensureVillageMineOre()) state.saveDirty = true;
@@ -639,6 +652,7 @@ function finishBackToMenu() {
   ui.inventory.classList.add('hidden');
   ui.trade.classList.add('hidden');
   ui.help.classList.add('hidden');
+  ui.map.classList.add('hidden');
   ui.hud.classList.add('hidden');
   ui.start.classList.remove('hidden');
   refreshSaveButton();
@@ -1678,6 +1692,27 @@ function setCraftSize(size) {
   state.craftSize = size;
 }
 
+function openMap() {
+  if (!state.gameStarted || state.paused || !state.world) return;
+  if (state.mode === 'survival' && state.inventory.countItem('map') <= 0) {
+    toast('先用 8 张纸和 1 个木炭合成探索地图');
+    return;
+  }
+  state.modal = 'map';
+  state.mining = false;
+  const view = buildMapView(state.exploration, state.seedNumber, player.position.x, player.position.z);
+  ui.mapGrid.innerHTML = view.cells.map((cell) => {
+    const classes = ['map-cell', cell.explored ? 'explored' : 'unexplored', cell.current ? 'current' : '', cell.ruin ? 'has-ruin' : ''].filter(Boolean).join(' ');
+    const marker = cell.current ? '你' : cell.ruin ? cell.ruin.discovered ? '遗' : '?' : cell.explored ? '·' : '';
+    return `<div class="${classes}" title="区块 ${cell.cx}, ${cell.cz}${cell.ruin ? ` · ${cell.ruin.name}` : ''}">${marker}</div>`;
+  }).join('');
+  ui.mapSummary.innerHTML = view.nearest
+    ? `<strong>${view.nearest.name}</strong><span>X=${view.nearest.x}，Z=${view.nearest.z} · ${Math.round(view.nearest.distance)}m · ${view.nearest.discovered ? '已发现' : '地图线索'}</span>`
+    : '<strong>附近没有遗迹线索</strong><span>继续探索新区块以扩展地图。</span>';
+  ui.map.classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+
 function openQuestLog() {
   if (!state.gameStarted || state.paused || !state.world) return;
   state.modal = 'quest-log';
@@ -1945,7 +1980,7 @@ function killPlayer(reason = '你倒在了荒野中') {
   state.shieldBlocking = false;
   state.modal = 'death';
   state.paused = false;
-  ['inventory-screen', 'trade-screen', 'quest-log-screen', 'help-screen', 'pause-screen'].forEach((id) => $(`#${id}`).classList.add('hidden'));
+  ['inventory-screen', 'trade-screen', 'quest-log-screen', 'map-screen', 'help-screen', 'pause-screen'].forEach((id) => $(`#${id}`).classList.add('hidden'));
   ui.death.classList.remove('hidden');
   $('#death-reason').textContent = reason;
   $('#death-respawn-info').textContent = `全部物品已掉落在 ${Math.floor(player.position.x)}, ${Math.floor(player.position.y)}, ${Math.floor(player.position.z)}。重生后可返回拾取。`;
@@ -2026,7 +2061,17 @@ function openChest(x, y, z, forceStorage = false) {
     openWarehouseOrderBoard();
     return;
   }
-  if (!state.chests.has(key)) state.chests.set(key, Array(27).fill(null));
+  if (!state.chests.has(key)) {
+    const slots = Array(27).fill(null);
+    if (state.world.isRuinChest(x, y, z)) {
+      slots[0] = { id: 'ruin_blade', count: 1, durability: ITEMS.ruin_blade.durability };
+      slots[1] = { id: 'emerald', count: 3, durability: null };
+      slots[2] = { id: 'diamond', count: 1, durability: null };
+      toast('发现遗迹战利品：遗迹长剑、绿宝石与钻石');
+    }
+    state.chests.set(key, slots);
+    state.saveDirty = true;
+  }
   state.activeChestKey = key;
   state.modal = 'chest';
   state.activeTraderKey = null;
@@ -2356,6 +2401,13 @@ function handleTradeClick(event) {
 
 function closeModal() {
   if (!state.modal || state.survival.dead) return;
+  if (state.modal === 'map') {
+    state.modal = null;
+    ui.map.classList.add('hidden');
+    setPointerLockFailed(state.pointerLockFailed);
+    requestPointerLock();
+    return;
+  }
   if (state.modal === 'quest-log') {
     state.modal = null;
     $('#quest-log-screen').classList.add('hidden');
@@ -2638,14 +2690,9 @@ function takeCraftOutput(shift = false) {
     if ((state.inventory.cursor?.count || 0) + outputCount > result.maxStack) break;
     if (state.inventory.cursor) state.inventory.cursor.count += outputCount;
     else state.inventory.cursor = { id: result.id, count: outputCount, durability: ITEMS[result.id].durability || null };
-    const needed = recipeRequirements(recipe);
-    for (let index = 0; index < size * size; index++) {
-      const stack = state.craftSlots[index];
-      if (!stack || !needed.get(stack.id)) continue;
-      needed.set(stack.id, needed.get(stack.id) - 1);
-      stack.count--;
-      if (stack.count <= 0) state.craftSlots[index] = null;
-    }
+    const grid = state.craftSlots.slice(0, size * size);
+    consumeRecipeItems(grid, recipe);
+    state.craftSlots.splice(0, size * size, ...grid);
     recipe = matchRecipe(state.craftSlots.slice(0, size * size), size);
     if (!shift) break;
   } while (recipe);
@@ -2901,6 +2948,7 @@ function serializeSave() {
     survival: { ...state.survival },
     deathLocation: state.deathLocation,
     navigation: state.navigation,
+    exploration: state.exploration,
     animals: sheepManager.serialize(),
     chickens: chickenManager.serialize(),
     craftSlots: state.craftSlots,
@@ -3395,6 +3443,8 @@ function bindEvents() {
   $('#close-trade-btn').addEventListener('click', closeModal);
   $('#quest-log-btn').addEventListener('click', openQuestLog);
   $('#close-quest-log-btn').addEventListener('click', closeModal);
+  $('#map-btn').addEventListener('click', openMap);
+  $('#close-map-btn').addEventListener('click', closeModal);
   $('#sort-trade-inventory-btn').addEventListener('click', () => {
     state.inventory.sort();
     state.saveDirty = true;
@@ -3462,7 +3512,8 @@ function bindEvents() {
       if (state.inventory.heldItem()?.id === 'shield') {
         state.shieldBlocking = true;
         state.mining = false;
-      } else if (state.inventory.heldItem()?.type === 'food') useSelectedFood();
+      } else if (state.inventory.heldItem()?.id === 'map') openMap();
+      else if (state.inventory.heldItem()?.type === 'food') useSelectedFood();
       else if (!interactBlock()) placeBlock();
     } else if (event.button === 1) {
       event.preventDefault();
@@ -3525,6 +3576,12 @@ function bindEvents() {
       else if (!state.modal) openQuestLog();
       return;
     }
+    if (event.code === 'KeyM' && !event.repeat && state.gameStarted && !state.paused) {
+      event.preventDefault();
+      if (state.modal === 'map') closeModal();
+      else if (!state.modal) openMap();
+      return;
+    }
     if (event.code === 'KeyF' && !event.repeat && state.gameStarted && !state.paused && (!state.modal || state.modal === 'inventory')) {
       event.preventDefault();
       useSelectedFood();
@@ -3569,6 +3626,16 @@ function animate() {
   const delta = Math.min(clock.getDelta(), 0.05);
   updatePlayer(delta);
   state.world?.updateChunks(player.position);
+  if (state.world && state.gameStarted) {
+    const cx = Math.floor(player.position.x / CHUNK_SIZE);
+    const cz = Math.floor(player.position.z / CHUNK_SIZE);
+    const chunkKey = `${cx},${cz}`;
+    if (chunkKey !== state.exploredChunk) {
+      if (recordExploredChunk(state.exploration, cx, cz)) state.saveDirty = true;
+      if (discoverNearbyRuins(state.exploration, state.seedNumber, player.position.x, player.position.z)) state.saveDirty = true;
+      state.exploredChunk = chunkKey;
+    }
+  }
   state.world?.updateVillagers(state.modal ? 0 : delta, player.position, state.gameStarted && !state.paused);
   if (state.world && state.gameStarted && state.mode === 'survival') {
     const night = state.timeOfDay < 0.2 || state.timeOfDay >= 0.82;

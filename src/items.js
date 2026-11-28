@@ -36,6 +36,7 @@ Object.assign(ITEMS, {
   sugar: { id: 'sugar', name: '糖', type: 'material', color: '#e8e5d8', maxStack: 64 },
   paper: { id: 'paper', name: '纸', type: 'material', color: '#d8d5c5', maxStack: 64 },
   cookie: { id: 'cookie', name: '曲奇', type: 'food', hunger: 2, saturation: 0.5, color: '#9b6b3f', maxStack: 64 },
+  map: { id: 'map', name: '探索地图', type: 'material', color: '#c8b783', maxStack: 1 },
   bucket: { id: 'bucket', name: '空桶', type: 'tool', color: '#aeb8bc', maxStack: 1 },
   water_bucket: { id: 'water_bucket', name: '水桶', type: 'tool', color: '#4b94ce', maxStack: 1 },
   wheat_seeds: { id: 'wheat_seeds', name: '小麦种子', type: 'material', color: '#8f9f4a', maxStack: 64 },
@@ -48,6 +49,7 @@ Object.assign(ITEMS, {
   wooden_sword: { id: 'wooden_sword', name: '木剑', type: 'tool', tool: 'sword', damage: 4, speed: 1.5, durability: 60, color: '#b68a55', maxStack: 1 },
   stone_sword: { id: 'stone_sword', name: '石剑', type: 'tool', tool: 'sword', damage: 6, speed: 1.5, durability: 132, color: '#85898b', maxStack: 1 },
   iron_sword: { id: 'iron_sword', name: '铁剑', type: 'tool', tool: 'sword', damage: 8, speed: 1.6, durability: 251, color: '#d1d9db', maxStack: 1 },
+  ruin_blade: { id: 'ruin_blade', name: '遗迹长剑', type: 'tool', tool: 'sword', damage: 9, speed: 1.7, durability: 320, color: '#54d7cf', maxStack: 1 },
   bow: { id: 'bow', name: '弓', type: 'tool', tool: 'bow', damage: 6, durability: 385, color: '#9a7046', maxStack: 1 },
   shield: { id: 'shield', name: '盾牌', type: 'tool', tool: 'shield', durability: 336, color: '#9a7046', maxStack: 1 },
   shears: { id: 'shears', name: '剪刀', type: 'tool', tool: 'shears', durability: 238, color: '#c8d0d2', maxStack: 1 },
@@ -77,6 +79,7 @@ export const RECIPES = [
   { id: 'stone_bricks', name: '石砖', size: 2, pattern: ['SS', 'SS'], key: { S: 'stone' }, result: { id: 'stone_bricks', count: 4 } },
   { id: 'sandstone', name: '砂岩', size: 2, pattern: ['SS', 'SS'], key: { S: 'sand' }, result: { id: 'sandstone', count: 4 } },
   { id: 'torch', name: '火把', size: 2, pattern: ['C', 'S'], key: { C: 'coal', S: 'stick' }, result: { id: 'torch', count: 4 } },
+  { id: 'charcoal_torch', name: '木炭火把', size: 2, pattern: ['C', 'S'], key: { C: 'charcoal', S: 'stick' }, result: { id: 'torch', count: 4 } },
   { id: 'wooden_pickaxe', name: '木镐', size: 3, pattern: ['PPP', ' S ', ' S '], key: { P: 'planks', S: 'stick' }, result: { id: 'wooden_pickaxe', count: 1 } },
   { id: 'stone_pickaxe', name: '石镐', size: 3, pattern: ['CCC', ' S ', ' S '], key: { C: 'cobblestone', S: 'stick' }, result: { id: 'stone_pickaxe', count: 1 } },
   { id: 'iron_pickaxe', name: '铁镐', size: 3, pattern: ['III', ' S ', ' S '], key: { I: 'iron_ingot', S: 'stick' }, result: { id: 'iron_pickaxe', count: 1 } },
@@ -93,6 +96,7 @@ export const RECIPES = [
   { id: 'sugar', name: '糖', size: 1, shapeless: true, ingredients: [{ id: 'sugarcane', count: 1 }], result: { id: 'sugar', count: 1 } },
   { id: 'paper', name: '纸', size: 3, pattern: ['SSS'], key: { S: 'sugar' }, result: { id: 'paper', count: 3 } },
   { id: 'cookie', name: '曲奇', size: 3, shapeless: true, ingredients: [{ id: 'wheat', count: 3 }, { id: 'sugar', count: 2 }], result: { id: 'cookie', count: 8 } },
+  { id: 'map', name: '探索地图', size: 3, pattern: ['PPP', 'PCP', 'PPP'], key: { P: 'paper', C: 'charcoal' }, result: { id: 'map', count: 1 } },
   { id: 'trapdoor', name: '橡木活板门', size: 3, pattern: ['PPP', 'PPP'], key: { P: 'planks' }, result: { id: 'trapdoor', count: 2 } },
   { id: 'cobblestone_stairs', name: '圆石楼梯', size: 3, pattern: ['C  ', 'CC ', 'CCC'], key: { C: 'cobblestone' }, result: { id: 'cobblestone_stairs', count: 4 } },
   { id: 'cobblestone_slab', name: '圆石半砖', size: 3, pattern: ['CCC'], key: { C: 'cobblestone' }, result: { id: 'cobblestone_slab', count: 6 } },
@@ -162,9 +166,9 @@ export function matchRecipe(slots, size) {
       slots.forEach((stack) => {
         if (stack) available.set(stack.id, (available.get(stack.id) || 0) + stack.count);
       });
-      const totalNeeded = [...needed.values()].reduce((sum, count) => sum + count, 0);
-      const occupiedSlots = slots.filter(Boolean).length;
-      if ([...needed].every(([id, count]) => (available.get(id) || 0) >= count) && occupiedSlots === totalNeeded) return recipe;
+      const occupiedSlots = slots.filter(Boolean);
+      if ([...needed].every(([id, count]) => (available.get(id) || 0) >= count)
+        && occupiedSlots.every((stack) => needed.has(stack.id))) return recipe;
       continue;
     }
     const height = recipe.pattern.length;
@@ -188,6 +192,30 @@ export function matchRecipe(slots, size) {
     }
   }
   return null;
+}
+
+export function consumeRecipeItems(slots, recipe) {
+  if (!recipe.shapeless) {
+    for (let index = 0; index < slots.length; index++) {
+      const stack = slots[index];
+      if (!stack) continue;
+      stack.count--;
+      if (stack.count <= 0) slots[index] = null;
+    }
+    return true;
+  }
+  const remaining = recipeRequirements(recipe);
+  for (let index = 0; index < slots.length; index++) {
+    const stack = slots[index];
+    if (!stack) continue;
+    const needed = remaining.get(stack.id) || 0;
+    if (!needed) continue;
+    const used = Math.min(stack.count, needed);
+    stack.count -= used;
+    remaining.set(stack.id, needed - used);
+    if (stack.count <= 0) slots[index] = null;
+  }
+  return [...remaining.values()].every((count) => count === 0);
 }
 
 export function canFitRecipe(inventory, recipe) {
@@ -548,6 +576,21 @@ export function getItemIcon(id) {
     ctx.fillRect(22, 24, 20, 23);
     ctx.fillStyle = '#d9e5e8';
     ctx.fillRect(24, 25, 4, 19);
+  } else if (id === 'map') {
+    ctx.fillStyle = '#6f5636';
+    ctx.fillRect(10, 8, 44, 48);
+    ctx.fillStyle = '#d8c99c';
+    ctx.fillRect(14, 12, 36, 40);
+    ctx.fillStyle = '#7f9b58';
+    ctx.fillRect(17, 16, 11, 9);
+    ctx.fillRect(29, 30, 15, 8);
+    ctx.fillStyle = '#4f86b8';
+    ctx.fillRect(18, 36, 8, 11);
+    ctx.strokeStyle = '#8c6b42';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(18, 18, 28, 25);
+    ctx.fillStyle = '#b83f36';
+    ctx.fillRect(29, 14, 6, 6);
   } else if (item.type === 'tool') {
     const handle = '#85623e';
     const head = item.color;

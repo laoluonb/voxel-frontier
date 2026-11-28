@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createVillagerTradeState, restoreVillagerTradeState, restockVillager, PROFESSION_KEYS, VILLAGER_PROFESSIONS } from './trading.js';
 import { createVillageQuest, restoreVillageQuest, getQuestEntry, getVillageMineEntrance, MINE_ENTRANCE_OFFSET, REBUILD_QUEST_ID } from './quest.js';
+import { getRuinSitesNear } from './exploration.js';
 
 export const WORLD_HEIGHT = 96;
 export const TERRAIN_OFFSET = 48;
@@ -75,6 +76,8 @@ export const BLOCK = Object.freeze({
   GRAVEL: 45,
   SANDSTONE_STAIRS: 46,
   SANDSTONE_SLAB: 47,
+  BIRCH_LOG: 48,
+  BIRCH_LEAVES: 49,
 });
 
 export const BLOCKS = {
@@ -125,6 +128,8 @@ export const BLOCKS = {
   [BLOCK.SANDSTONE_SLAB]: { name: '砂岩半砖', key: 'sandstone_slab', tiles: [18, 18, 18, 18, 18, 18], color: '#c7b77b', hardness: 1.25, tool: 'pickaxe', tier: 1, shape: 'slab' },
   [BLOCK.SUGARCANE]: { name: '甘蔗', key: 'sugarcane', tiles: [27, 27, 27, 27, 27, 27], color: '#7fb54b', hardness: 0.05, solid: false, transparent: true },
   [BLOCK.GRAVEL]: { name: '沙砾', key: 'gravel', tiles: [5, 5, 5, 5, 5, 5], color: '#8a8780', hardness: 0.6, tool: 'shovel', extraDrops: [{ id: 'flint', count: 1, chance: 0.25 }] },
+  [BLOCK.BIRCH_LOG]: { name: '白桦原木', key: 'birch_log', tiles: [35, 35, 36, 36, 35, 35], color: '#d8d3bd', hardness: 1.25, tool: 'axe' },
+  [BLOCK.BIRCH_LEAVES]: { name: '白桦树叶', key: 'birch_leaves', tiles: [37, 37, 37, 37, 37, 37], color: '#6f9b52', hardness: 0.28, tool: 'shears' },
 };
 
 export const FACES = [
@@ -564,6 +569,24 @@ export function createAtlasTexture() {
     ctx.fillRect(12, 5, 10, 17);
     ctx.fillStyle = '#8cbd62';
     ctx.fillRect(10, 8, 8, 5);
+  });
+  tile(35, () => {
+    noisyFill(ctx, 0, 0, '#d8d3bd', 0.08, 35, 22);
+    ctx.fillStyle = '#4a4a43';
+    for (const [x, y, w] of [[3, 6, 7], [18, 3, 4], [9, 17, 8], [24, 24, 5], [2, 27, 6]]) ctx.fillRect(x, y, w, 2);
+  });
+  tile(36, () => {
+    noisyFill(ctx, 0, 0, '#c8b98f', 0.08, 36, 20);
+    ctx.strokeStyle = '#8d7c58';
+    ctx.lineWidth = 2;
+    for (let r = 4; r < 17; r += 5) ctx.strokeRect(16 - r, 16 - r, r * 2, r * 2);
+  });
+  tile(37, () => {
+    noisyFill(ctx, 0, 0, '#6f9b52', 0.18, 37, 55);
+    ctx.clearRect(4, 5, 3, 3);
+    ctx.clearRect(22, 10, 2, 3);
+    ctx.clearRect(12, 24, 3, 2);
+    ctx.clearRect(27, 26, 3, 3);
   });
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -1170,6 +1193,47 @@ export class VoxelWorld {
     }
   }
 
+  stampRuin(data, startX, startZ, site) {
+    const base = this.terrainHeight(site.x, site.z);
+    if (base <= SEA_LEVEL + 1) return;
+    const put = (x, y, z, id) => {
+      if (x < startX || x >= startX + CHUNK_SIZE || z < startZ || z >= startZ + CHUNK_SIZE || y < 0 || y >= WORLD_HEIGHT) return;
+      data[this.index(x - startX, y, z - startZ)] = id;
+    };
+    for (let dz = -4; dz <= 4; dz++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const x = site.x + dx;
+        const z = site.z + dz;
+        const ground = this.terrainHeight(x, z);
+        for (let y = base; y <= Math.max(ground, base + 8); y++) put(x, y, z, BLOCK.AIR);
+        put(x, base - 1, z, (dx + dz) % 3 === 0 ? BLOCK.COBBLESTONE : BLOCK.STONE_BRICKS);
+      }
+    }
+    for (let dz = -4; dz <= 4; dz++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const edge = Math.abs(dx) === 4 || Math.abs(dz) === 4;
+        if (!edge) continue;
+        const entrance = dz === 4 && dx === 0;
+        for (let y = base; y <= base + 3; y++) {
+          if (entrance && y <= base + 2) continue;
+          if (!entrance && y === base + 2 && (dx + dz) % 3 === 0) continue;
+          put(site.x + dx, y, site.z + dz, BLOCK.STONE_BRICKS);
+        }
+      }
+    }
+    for (const [dx, dz] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) {
+      for (let y = base; y <= base + 6; y++) put(site.x + dx, y, site.z + dz, BLOCK.COBBLESTONE);
+    }
+    for (let dz = -3; dz <= 3; dz++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        if (Math.abs(dx) === 3 && Math.abs(dz) === 3) continue;
+        if ((dx + dz) % 2 === 0) put(site.x + dx, base + 5, site.z + dz, BLOCK.STONE_BRICKS);
+      }
+    }
+    put(site.x, base, site.z, BLOCK.CHEST);
+    for (const [dx, dz] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) put(site.x + dx, base + 4, site.z + dz, BLOCK.TORCH);
+  }
+
   generateChunkData(cx, cz, heights = new Int16Array(CHUNK_SIZE * CHUNK_SIZE)) {
     const data = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
     const startX = cx * CHUNK_SIZE;
@@ -1253,22 +1317,24 @@ export class VoxelWorld {
     for (let z = startZ - 3; z < startZ + CHUNK_SIZE + 3; z++) {
       for (let x = startX - 3; x < startX + CHUNK_SIZE + 3; x++) {
         const h = terrain[(z - startZ + 3) * terrainWidth + x - startX + 3];
-        if (h <= SEA_LEVEL + 1 || Math.hypot(x, z) < 7 || hash2(x, z, this.seed + 991) > 0.019) continue;
+        const birch = fbm2(x / 70, z / 70, this.seed + 8200) > 0.62;
+        if (h <= SEA_LEVEL + 1 || Math.hypot(x, z) < 7 || hash2(x, z, this.seed + 991) > (birch ? 0.11 : 0.019)) continue;
         if (villages.some((village) => Math.hypot(x - village.x, z - village.z) < VILLAGE_RADIUS + 3)) continue;
         const trunkHeight = 4 + Math.floor(hash2(x, z, this.seed + 992) * 3);
-        for (let y = h + 1; y <= h + trunkHeight; y++) setTreeBlock(x, y, z, BLOCK.LOG, false);
+        for (let y = h + 1; y <= h + trunkHeight; y++) setTreeBlock(x, y, z, birch ? BLOCK.BIRCH_LOG : BLOCK.LOG, false);
         for (let dy = trunkHeight - 2; dy <= trunkHeight + 1; dy++) {
           const radius = dy >= trunkHeight ? 1 : 2;
           for (let dz = -radius; dz <= radius; dz++) {
             for (let dx = -radius; dx <= radius; dx++) {
               if (Math.abs(dx) === radius && Math.abs(dz) === radius && hash3(x + dx, dy, z + dz, this.seed) > 0.45) continue;
-              setTreeBlock(x + dx, h + dy, z + dz, BLOCK.LEAVES, true);
+              setTreeBlock(x + dx, h + dy, z + dz, birch ? BLOCK.BIRCH_LEAVES : BLOCK.LEAVES, true);
             }
           }
         }
       }
     }
 
+    for (const site of getRuinSitesNear(this.seed, cx, cz, 1)) this.stampRuin(data, startX, startZ, site);
     for (const village of villages) this.stampVillage(data, startX, startZ, village);
 
     const key = this.chunkKey(cx, cz);
@@ -1291,6 +1357,14 @@ export class VoxelWorld {
 
   getSpawn() {
     return new THREE.Vector3(0.5, this.getSurfaceY(0, 0) + 1.01, 0.5);
+  }
+
+  isRuinChest(x, y, z) {
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cz = Math.floor(z / CHUNK_SIZE);
+    return getRuinSitesNear(this.seed, cx, cz, 1).some((site) =>
+      site.x === x && site.z === z && this.terrainHeight(site.x, site.z) === y,
+    );
   }
 
   createVillager(village, index) {
@@ -1581,12 +1655,11 @@ export class VoxelWorld {
     }
     for (const [key, level] of [...this.activeWater]) {
       const [x, y, z] = key.split(',').map(Number);
+      if (!this.isChunkLoaded(x, z)) continue;
       if (this.getBlock(x, y, z) !== BLOCK.WATER) {
         this.activeWater.delete(key);
         continue;
       }
-      const [cx, cz] = this.chunkCoords(x, z);
-      if (!this.chunks.has(this.chunkKey(cx, cz))) continue;
       const candidates = [];
       if (y > 0 && this.getBlock(x, y - 1, z) === BLOCK.AIR) candidates.push([x, y - 1, z, Math.max(1, level - 1)]);
       if (level > 1) {
@@ -1660,11 +1733,11 @@ export class VoxelWorld {
     let grown = 0;
     for (const [key, growth] of [...this.caneGrowth]) {
       const [x, y, z] = key.split(',').map(Number);
+      if (!this.isChunkLoaded(x, z)) continue;
       if (this.getBlock(x, y, z) !== BLOCK.SUGARCANE || this.getBlock(x, y - 1, z) === BLOCK.SUGARCANE) {
         this.caneGrowth.delete(key);
         continue;
       }
-      if (!this.isChunkLoaded(x, z)) continue;
       let height = 1;
       while (height < CANE_MAX_HEIGHT && this.getBlock(x, y + height, z) === BLOCK.SUGARCANE) height++;
       if (height >= CANE_MAX_HEIGHT) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { createFurnaceState, tickFurnace, ITEMS, matchRecipe, recipeRequirements } from '../src/items.js';
+import { createFurnaceState, tickFurnace, ITEMS, matchRecipe, recipeRequirements, consumeRecipeItems } from '../src/items.js';
 import { createSurvivalState, eatFood, healSurvival } from '../src/survival.js';
 import { BLOCK } from '../src/world.js';
 
@@ -70,6 +70,9 @@ assert.deepEqual(runIronPickup({ leftover: 1, phase: 'smelting' }).toasts, [], '
 assert.deepEqual(runIronPickup({ mode: 'creative' }).events, [], 'creative pickups do not advance survival quests');
 
 assert.match(source, /spawnItemDrop\(stack\.id, stack\.count, x, y, z, stack\.durability, false\)/, 'save loading must disable runtime drop merging');
+assert.match(source, /exploration: state\.exploration/, 'exploration map records are included in world saves');
+assert.match(source, /state\.exploration = restoreExplorationState\(save\?\.exploration\)/, 'exploration map records restore from world saves');
+assert.match(source, /isRuinChest\(x, y, z\)[\s\S]*?ruin_blade/, 'ruin chests receive unique exploration loot');
 assert.match(source, /chickens: chickenManager\.serialize\(\)/, 'chicken state is included in world saves');
 assert.match(source, /chickenManager\.restore\(save\?\.chickens\)/, 'chicken state is restored from world saves');
 assert.match(source, /function feedChicken[\s\S]*?wheat_seeds/, 'chickens are bred with renewable wheat seeds');
@@ -101,7 +104,7 @@ const canvasMouseCallback = canvasMouseHandler.match(/addEventListener\('mousedo
 assert.ok(canvasMouseCallback, 'the canvas mouse handler can be isolated for behavioral testing');
 const inputState = { gameStarted: true, paused: false, modal: null, survival: { dead: false }, shieldBlocking: false, inventory: { heldItem: () => null, offhand: null }, mining: false, mineProgress: 0, mineTargetKey: '', target: null };
 const inputCalls = [];
-const handleCanvasMouseDown = new Function('state', 'requestPointerLock', 'interactBlock', 'placeBlock', 'pickBlock', 'attackMonster', 'useSelectedFood', 'startBowCharge', 'activeShieldStack', 'BLOCKS', 'toast', `return ${canvasMouseCallback};`)(
+const handleCanvasMouseDown = new Function('state', 'requestPointerLock', 'interactBlock', 'placeBlock', 'pickBlock', 'attackMonster', 'useSelectedFood', 'startBowCharge', 'openMap', 'activeShieldStack', 'BLOCKS', 'toast', `return ${canvasMouseCallback};`)(
   inputState,
   () => inputCalls.push('lock'),
   () => { inputCalls.push('interact'); return false; },
@@ -110,6 +113,7 @@ const handleCanvasMouseDown = new Function('state', 'requestPointerLock', 'inter
   () => { inputCalls.push('attack'); return true; },
   () => { inputCalls.push('eat'); return true; },
   () => false,
+  () => inputCalls.push('map'),
   () => null,
   {},
   () => inputCalls.push('toast'),
@@ -128,6 +132,11 @@ inputCalls.length = 0;
 handleCanvasMouseDown({ button: 2, preventDefault() {} });
 assert.equal(inputState.shieldBlocking, true, 'a main-hand shield raises on right click');
 assert.deepEqual(inputCalls, [], 'raising a main-hand shield does not place a block');
+inputState.shieldBlocking = false;
+inputState.inventory.heldItem = () => ({ id: 'map', count: 1 });
+inputCalls.length = 0;
+handleCanvasMouseDown({ button: 2, preventDefault() {} });
+assert.deepEqual(inputCalls, ['map'], 'right-clicking a held map opens the exploration map');
 inputCalls.length = 0;
 handleCanvasMouseDown({ button: 1, preventDefault() {} });
 assert.deepEqual(inputCalls, ['pick'], 'middle clicks pick blocks without requesting a lock');
@@ -299,8 +308,8 @@ assert.match(source, /repairVillageMine\(questVillage\)/, 'delivering materials 
 const craftSection = source.slice(source.indexOf('function takeCraftOutput'), source.indexOf('function fillSelectedRecipe'));
 const craftState = { craftSize: 2, craftSlots: Array(4).fill(null), inventory: { cursor: null }, saveDirty: false };
 const craftToasts = [];
-const takeCraftOutput = new Function('state', 'ITEMS', 'matchRecipe', 'recipeRequirements', 'isRecipeUnlocked', 'toast', 'playSound', 'renderInventory', `${craftSection}; return takeCraftOutput;`)(
-  craftState, ITEMS, matchRecipe, recipeRequirements, () => true,
+const takeCraftOutput = new Function('state', 'ITEMS', 'matchRecipe', 'recipeRequirements', 'consumeRecipeItems', 'isRecipeUnlocked', 'toast', 'playSound', 'renderInventory', `${craftSection}; return takeCraftOutput;`)(
+  craftState, ITEMS, matchRecipe, recipeRequirements, consumeRecipeItems, () => true,
   (message) => craftToasts.push(message), () => {}, () => {},
 );
 craftState.craftSlots[0] = { id: 'log', count: 64, durability: null };
@@ -317,6 +326,14 @@ craftState.inventory.cursor = null;
 takeCraftOutput(true);
 assert.equal(craftState.inventory.cursor.count, 32, 'shift crafting performs every complete recipe');
 assert.equal((craftState.craftSlots[0]?.count || 0) + (craftState.craftSlots[2]?.count || 0), 0, 'shift crafting conserves all remaining ingredients');
+craftState.craftSize = 3;
+craftState.craftSlots = Array(9).fill(null);
+craftState.craftSlots[0] = { id: 'wheat', count: 3, durability: null };
+craftState.craftSlots[1] = { id: 'sugar', count: 2, durability: null };
+craftState.inventory.cursor = null;
+takeCraftOutput();
+assert.deepEqual(craftState.inventory.cursor, { id: 'cookie', count: 8, durability: null }, 'stacked shapeless ingredients produce the full cookie output');
+assert.deepEqual(craftState.craftSlots, Array(9).fill(null), 'crafting consumes all three wheat and both sugar from stacked slots');
 assert.match(source, /completeVillageQuest\(state\.inventory, questState, state\.day\)/, 'delivery consumes the exact quest materials and records the current day');
 assert.match(source, /mine\?\.conflict[\s\S]*?材料未扣除/, 'mine construction conflicts preserve blocks and materials');
 assert.match(source, /advanceVillageQuest\(questState, state\.day, event\)/, 'quest progression only runs from explicit gameplay events');
@@ -1122,9 +1139,9 @@ assert.equal(armorState.inventory.cursor, null, 'successful armor placement clea
 
 const monsterInputState = { gameStarted: true, paused: false, modal: null, survival: { dead: false }, inventory: { heldItem: () => null }, mining: false, mineProgress: 0, mineTargetKey: '', target: { type: 'monster' } };
 let monsterInputAttacks = 0;
-const monsterInput = new Function('state', 'requestPointerLock', 'interactBlock', 'placeBlock', 'pickBlock', 'attackMonster', 'useSelectedFood', 'startBowCharge', 'activeShieldStack', 'BLOCKS', 'toast', `return ${canvasMouseCallback};`)(
+const monsterInput = new Function('state', 'requestPointerLock', 'interactBlock', 'placeBlock', 'pickBlock', 'attackMonster', 'useSelectedFood', 'startBowCharge', 'openMap', 'activeShieldStack', 'BLOCKS', 'toast', `return ${canvasMouseCallback};`)(
   monsterInputState, () => {}, () => false, () => {}, () => {},
-  () => { monsterInputAttacks++; return true; }, () => false, () => false, () => null, {}, () => {},
+  () => { monsterInputAttacks++; return true; }, () => false, () => false, () => {}, () => null, {}, () => {},
 );
 monsterInput({ button: 0, preventDefault() {} });
 assert.equal(monsterInputAttacks, 1, 'left-clicking a targeted monster attacks it');

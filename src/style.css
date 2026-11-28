@@ -464,3 +464,20 @@ kbd { font-family: inherit; }
   .crafting-row { gap: 12px; }
   .inventory-header-right > span { display: none; }
 }
+
+.map-card { width: min(620px, calc(100vw - 32px)); }
+.map-grid { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; margin: 20px 0 16px; }
+.map-cell { aspect-ratio: 1; display: grid; place-items: center; border: 1px solid #33443c; background: #15241f; color: #73867b; font: 700 13px/1 var(--font); }
+.map-cell.explored { background: #36553b; color: #d8e5c8; }
+.map-cell.unexplored { background: #111b18; color: #40534a; }
+.map-cell.current { outline: 2px solid #e8c56b; color: #fff2b8; }
+.map-cell.has-ruin { border-color: #c8a45d; color: #ffe0a0; }
+.map-summary { display: flex; justify-content: space-between; gap: 16px; padding: 13px 15px; border: 1px solid var(--line); background: rgba(255,255,255,.03); }
+.map-summary strong { color: #e8c56b; }
+.map-summary span { color: #aab9ae; text-align: right; }
+@media (max-width: 560px) {
+  .map-grid { gap: 2px; }
+  .map-cell { font-size: 10px; }
+  .map-summary { flex-direction: column; gap: 6px; }
+  .map-summary span { text-align: left; }
+}

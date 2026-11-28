@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { ITEMS, Inventory, matchRecipe, createFurnaceState, tickFurnace, RECIPES, canFitRecipe, splitItemStack, mergeItemDrop, ITEM_DROP_MERGE_RADIUS, SMELTING } from '../src/items.js';
+import { ITEMS, Inventory, matchRecipe, consumeRecipeItems, createFurnaceState, tickFurnace, RECIPES, canFitRecipe, splitItemStack, mergeItemDrop, ITEM_DROP_MERGE_RADIUS, SMELTING } from '../src/items.js';
 import { createSurvivalState, damageSurvival, healSurvival, eatFood, fallDamage, tickSurvival } from '../src/survival.js';
 import { MonsterManager, MONSTER, SKELETON, findPath, hasTorchNearby, isDarkSpawnLocation } from '../src/monsters.js';
 import { ArrowManager } from '../src/projectiles.js';
 import { SheepManager, ChickenManager } from '../src/animals.js';
 import * as THREE from 'three';
 import { BLOCK } from '../src/world.js';
+import { createExplorationState, recordExploredChunk, discoverNearbyRuins, buildMapView, getRuinSite } from '../src/exploration.js';
 
 const inventory = new Inventory();
 assert.equal(inventory.slots[0].id, 'wooden_pickaxe');
@@ -47,14 +48,23 @@ assert.equal(matchRecipe(grid(3, [[0, 'planks'], [1, 'planks'], [2, 'planks']]),
 assert.equal(matchRecipe(grid(3, [[1, 'stick'], [2, 'string'], [3, 'stick'], [5, 'string'], [7, 'stick'], [8, 'string']]), 3)?.id, 'bow');
 assert.equal(matchRecipe(grid(3, [[0, 'stick'], [1, 'flint'], [2, 'feather']]), 3)?.id, 'arrow');
 assert.equal(matchRecipe(grid(3, [[0, 'stick'], [1, 'string'], [2, 'flint'], [3, 'feather']]), 3), null, 'arrows no longer require string');
+const unrelatedCookieGrid = grid(3, [[0, 'wheat', 3], [1, 'sugar', 2], [2, 'stick'], [3, 'stone'], [4, 'diamond']]);
+assert.equal(matchRecipe(unrelatedCookieGrid, 3), null, 'unrelated items cannot pad a shapeless cookie recipe');
+const stackedCookieGrid = grid(3, [[0, 'wheat', 3], [1, 'sugar', 2]]);
+const cookieRecipe = matchRecipe(stackedCookieGrid, 3);
+assert.equal(cookieRecipe?.id, 'cookie', 'stacked ingredients can satisfy a shapeless recipe');
+assert.equal(consumeRecipeItems(stackedCookieGrid, cookieRecipe), true, 'crafting consumes the full stacked ingredient counts');
+assert.deepEqual(stackedCookieGrid, Array(9).fill(null), 'consumed ingredient stacks are cleared without partial deduction');
 assert.equal(matchRecipe(grid(3, [[0, 'planks'], [1, 'iron_ingot'], [2, 'planks'], [3, 'iron_ingot'], [4, 'iron_ingot'], [5, 'iron_ingot'], [7, 'iron_ingot']]), 3)?.id, 'shield');
 assert.equal(matchRecipe(grid(2, [[0, 'iron_ingot'], [3, 'iron_ingot']]), 2)?.id, 'shears');
 assert.equal(matchRecipe(grid(3, [[0, 'planks'], [2, 'planks'], [4, 'planks']]), 3)?.id, 'bowl');
 assert.equal(matchRecipe(grid(3, [[0, 'bowl'], [1, 'brown_mushroom'], [2, 'red_mushroom']]), 3)?.id, 'mushroom_stew');
 assert.equal(matchRecipe(grid(1, [[0, 'sugarcane']]), 1)?.id, 'sugar');
 assert.equal(matchRecipe(grid(3, [[0, 'sugar'], [1, 'sugar'], [2, 'sugar']]), 3)?.id, 'paper');
+assert.equal(matchRecipe(grid(2, [[0, 'charcoal'], [2, 'stick']]), 2)?.id, 'charcoal_torch');
+assert.equal(matchRecipe(grid(3, [[0, 'paper'], [1, 'paper'], [2, 'paper'], [3, 'paper'], [4, 'charcoal'], [5, 'paper'], [6, 'paper'], [7, 'paper'], [8, 'paper']]), 3)?.id, 'map');
 assert.equal(matchRecipe(grid(3, [[0, 'cobblestone'], [3, 'cobblestone'], [4, 'cobblestone'], [6, 'cobblestone'], [7, 'cobblestone'], [8, 'cobblestone']]), 3)?.id, 'cobblestone_stairs');
-assert.equal(RECIPES.length, 56);
+assert.equal(RECIPES.length, 58);
 assert.equal(ITEMS.wooden_hoe.tool, 'hoe');
 assert.equal(ITEMS.stone_hoe.tool, 'hoe');
 assert.equal(ITEMS.iron_hoe.unlock, undefined);
@@ -74,6 +84,17 @@ assert.equal(canFitRecipe(offhandRecipeInventory, plankRecipe), true, 'recipe hi
 assert.equal(canFitRecipe(offhandRecipeInventory, RECIPES.find((recipe) => recipe.id === 'furnace')), false, 'offhand materials do not satisfy missing recipe ingredients');
 assert.equal(ITEMS.wheat_seeds.name, '小麦种子');
 assert.equal(ITEMS.wheat_seeds.maxStack, 64, 'wheat seeds stack for repeatable farming');
+assert.equal(ITEMS.ruin_blade.damage, 9, 'the ruin blade is a unique exploration reward');
+const exploration = createExplorationState();
+assert.equal(recordExploredChunk(exploration, 0, 0), true);
+assert.equal(recordExploredChunk(exploration, 0, 0), false, 'revisiting a chunk does not duplicate map records');
+const ruin = getRuinSite(12345, 0, 0);
+assert.equal(discoverNearbyRuins(exploration, 12345, ruin.x, ruin.z), true, 'entering a ruin discovers it');
+recordExploredChunk(exploration, Math.floor(ruin.x / 16), Math.floor(ruin.z / 16));
+const mapView = buildMapView(exploration, 12345, ruin.x, ruin.z);
+assert.equal(mapView.cells.length, 81, 'the exploration map renders a 9 by 9 chunk grid');
+assert.ok(mapView.cells.some((cell) => cell.explored), 'the map shows explored chunks');
+assert.ok(mapView.nearest, 'the map exposes a nearby ruin clue');
 
 const furnace = createFurnaceState();
 furnace.slots[0] = { id: 'iron_ore', count: 2 };
@@ -470,4 +491,4 @@ targetManager.clear();
 arrows.clear();
 blockedArrows.clear();
 
-console.log('Logic tests passed: inventory, combat recipes, sheep and chicken breeding, persistent animals, arrows and skeletons, cave spawn rules, pathing, survival needs and item conservation.');
+console.log('Logic tests passed: inventory, exact crafting consumption, charcoal torches, exploration maps, sheep and chicken breeding, persistent animals, arrows and skeletons, cave spawn rules, pathing, survival needs and item conservation.');

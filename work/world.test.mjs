@@ -9,7 +9,8 @@ globalThis.document = {
   createElement: () => ({ width: 0, height: 0, getContext: () => context }),
 };
 
-const { VoxelWorld, BLOCK, BLOCKS, CHUNK_SIZE, VIEW_DISTANCE, WORLD_HEIGHT, LEGACY_WORLD_HEIGHT, TERRAIN_OFFSET, CROP_GROWTH_SECONDS, CANE_GROWTH_SECONDS } = await import('../src/world.js');
+const { VoxelWorld, BLOCK, BLOCKS, CHUNK_SIZE, VIEW_DISTANCE, WORLD_HEIGHT, LEGACY_WORLD_HEIGHT, TERRAIN_OFFSET, SEA_LEVEL, CROP_GROWTH_SECONDS, CANE_GROWTH_SECONDS } = await import('../src/world.js');
+const { getRuinSite } = await import('../src/exploration.js');
 const { getVillageMineEntrance } = await import('../src/quest.js');
 const scene = new THREE.Scene();
 const seed = 12345;
@@ -573,6 +574,29 @@ restoredCane.loadData(caneSave);
 restoredCane.updateChunks(new THREE.Vector3(18.5, 80, 0.5), true);
 assert.equal(restoredCane.updateCane(CANE_GROWTH_SECONDS), 1, 'harvested sugarcane regrows after save restoration');
 assert.equal(restoredCane.getBlock(18, 81, 0), BLOCK.SUGARCANE);
+const unloadWorld = new VoxelWorld(new THREE.Scene(), seed);
+unloadWorld.updateChunks(new THREE.Vector3(0.5, 80, 0.5), true);
+for (let y = 80; y <= 83; y++) unloadWorld.setBlock(0, y, 0, BLOCK.AIR);
+unloadWorld.setBlock(0, 79, 0, BLOCK.GRASS);
+unloadWorld.setBlock(0, 80, 0, BLOCK.SUGARCANE, { caneGrowth: 0 });
+unloadWorld.updateChunks(new THREE.Vector3(200.5, 80, 200.5), true);
+assert.equal(unloadWorld.isChunkLoaded(0, 0), false, 'the farm chunk unloads after the player travels far away');
+unloadWorld.updateCane(CANE_GROWTH_SECONDS);
+assert.equal(unloadWorld.caneGrowth.has('0,80,0'), true, 'unloaded sugarcane keeps its growth record');
+unloadWorld.updateChunks(new THREE.Vector3(0.5, 80, 0.5), true);
+assert.equal(unloadWorld.updateCane(CANE_GROWTH_SECONDS), 1, 'sugarcane resumes growing after its chunk reloads');
+for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) unloadWorld.setBlock(x, 79, z, BLOCK.STONE);
+unloadWorld.setBlock(0, 80, 0, BLOCK.AIR);
+unloadWorld.setBlock(2, 80, 2, BLOCK.WATER, { activeFluid: true, waterLevel: 7 });
+unloadWorld.updateFluids(0.25);
+const waterBeforeUnload = unloadWorld.activeWater.size;
+unloadWorld.updateChunks(new THREE.Vector3(200.5, 80, 200.5), true);
+unloadWorld.updateFluids(0.25);
+assert.equal(unloadWorld.activeWater.size, waterBeforeUnload, 'unloaded flowing water keeps its records');
+unloadWorld.updateChunks(new THREE.Vector3(2.5, 80, 2.5), true);
+unloadWorld.setBlock(2, 80, 2, BLOCK.AIR);
+unloadWorld.updateFluids(0.25);
+assert.equal(unloadWorld.activeWater.size, 0, 'flowing water recedes after the player returns and removes its source');
 const shapeSave = shapeWorld.encodeData();
 const restoredShapes = new VoxelWorld(new THREE.Scene(), seed);
 restoredShapes.loadData(shapeSave);
@@ -586,6 +610,25 @@ restoredShapes.setBlock(8, 80, 8, BLOCK.AIR);
 restoredShapes.updateFluids(0.25);
 assert.equal(restoredShapes.activeWater.size, 0, 'flowing water recedes after its source is removed');
 assert.equal(restoredShapes.getBlock(9, 80, 8), BLOCK.AIR, 'source removal also clears previously spread water');
+assert.equal(BLOCKS[BLOCK.BIRCH_LOG].key, 'birch_log', 'the birch forest has distinct logs and leaves');
+const ruinWorld = new VoxelWorld(new THREE.Scene(), seed);
+let ruinSite = null;
+for (let gx = -3; gx <= 3 && !ruinSite; gx++) {
+  for (let gz = -3; gz <= 3; gz++) {
+    const site = getRuinSite(seed, gx, gz);
+    const village = ruinWorld.findNearestVillage(site.x, site.z);
+    if (ruinWorld.terrainHeight(site.x, site.z) <= SEA_LEVEL + 1) continue;
+    if (village && Math.hypot(village.x - site.x, village.z - site.z) < 52) continue;
+    ruinSite = site;
+    break;
+  }
+}
+assert.ok(ruinSite, 'a deterministic land ruin site is available');
+const ruinBase = ruinWorld.terrainHeight(ruinSite.x, ruinSite.z);
+ruinWorld.updateChunks(new THREE.Vector3(ruinSite.x + 0.5, ruinBase + 1, ruinSite.z + 0.5), true);
+assert.equal(ruinWorld.getBlock(ruinSite.x, ruinBase, ruinSite.z), BLOCK.CHEST, 'the ruin stamps a loot chest at its center');
+assert.equal(ruinWorld.isRuinChest(ruinSite.x, ruinBase, ruinSite.z), true, 'ruin chest coordinates are recognized for unique loot');
+assert.equal(ruinWorld.getBlock(ruinSite.x + 4, ruinBase + 1, ruinSite.z), BLOCK.STONE_BRICKS, 'the ruin has a distinct stone-brick tower shell');
 
 const saplingWorld = new VoxelWorld(new THREE.Scene(), seed);
 saplingWorld.updateChunks(new THREE.Vector3(2.5, 80, 2.5), true);
@@ -626,4 +669,4 @@ restoredSapling.setBlock(8, 80, 8, BLOCK.AIR);
 assert.equal(restoredSapling.saplingGrowth.has('8,80,8'), false, 'removing a sapling clears its growth metadata');
 assert.equal(restoredDoors.canEntityFit(4.5, 80, 0.5, 0.29, 1.72), true);
 
-console.log('World tests passed: infinite terrain, caves, villages, streaming, v3 saves, crops, sugarcane regrowth, stateful two-voxel doors, ladders, saplings, slabs/stairs/fences/gates with shape collision and raycasts, finite water flow, recession and persistence.');
+console.log('World tests passed: infinite terrain, birch forests, villages, ruins, streaming, v3 saves, crops, sugarcane regrowth, stateful two-voxel doors, ladders, saplings, slabs/stairs/fences/gates with shape collision and raycasts, finite water flow, recession and persistence.');
