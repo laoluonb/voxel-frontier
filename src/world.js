@@ -17,7 +17,7 @@ const CANE_MAX_HEIGHT = 3;
 const SAPLING_GROWTH_SECONDS = 180;
 
 const ATLAS_COLUMNS = 8;
-const ATLAS_ROWS = 5;
+const ATLAS_ROWS = 6;
 const DOOR_TILE = 32;
 const LADDER_TILE = 33;
 const DOOR_THICKNESS = 0.125;
@@ -80,6 +80,7 @@ export const BLOCK = Object.freeze({
   BIRCH_LEAVES: 49,
   BIRCH_PLANKS: 50,
   BIRCH_SAPLING: 51,
+  ENCHANTING_TABLE: 52,
 });
 
 export const BLOCKS = {
@@ -134,6 +135,7 @@ export const BLOCKS = {
   [BLOCK.BIRCH_LEAVES]: { name: '白桦树叶', key: 'birch_leaves', tiles: [37, 37, 37, 37, 37, 37], color: '#6f9b52', hardness: 0.28, tool: 'shears', drop: 'birch_sapling' },
   [BLOCK.BIRCH_PLANKS]: { name: '白桦木板', key: 'birch_planks', tiles: [38, 38, 38, 38, 38, 38], color: '#c8b487', hardness: 1, tool: 'axe' },
   [BLOCK.BIRCH_SAPLING]: { name: '白桦树苗', key: 'birch_sapling', tiles: [39, 39, 39, 39, 39, 39], color: '#6f9b52', hardness: 0.05, solid: false },
+  [BLOCK.ENCHANTING_TABLE]: { name: '附魔台', key: 'enchanting_table', tiles: [40, 40, 40, 40, 40, 40], color: '#6d3f8f', hardness: 2.5, tool: 'pickaxe', tier: 1, interactive: true },
 };
 
 function isSaplingBlock(id) {
@@ -614,6 +616,16 @@ export function createAtlasTexture() {
     ctx.fillRect(12, 5, 10, 17);
     ctx.fillStyle = '#a4c67b';
     ctx.fillRect(10, 8, 8, 5);
+  });
+  tile(40, () => {
+    noisyFill(ctx, 0, 0, '#2c2138', 0.12, 40, 24);
+    ctx.strokeStyle = '#8d5bb5';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(4, 4, 24, 24);
+    ctx.beginPath();
+    ctx.moveTo(16, 7); ctx.lineTo(23, 16); ctx.lineTo(16, 25); ctx.lineTo(9, 16); ctx.closePath(); ctx.stroke();
+    ctx.fillStyle = '#c792ff';
+    ctx.fillRect(14, 14, 4, 4);
   });
 
   const texture = new THREE.CanvasTexture(canvas);

@@ -695,6 +695,7 @@ for (let y = 81; y <= 88; y++) {
 }
 assert.ok(birchLeaves >= 10, 'birch saplings grow a white-birch leaf canopy');
 assert.equal(BLOCKS[BLOCK.BIRCH_LEAVES].drop, 'birch_sapling', 'birch leaves replant white birch trees');
+assert.equal(BLOCKS[BLOCK.ENCHANTING_TABLE].interactive, true, 'the enchanting table is an interactive world block');
 assert.equal(restoredDoors.canEntityFit(4.5, 80, 0.5, 0.29, 1.72), true);
 
 console.log('World tests passed: infinite terrain, birch forests and saplings, villages, valid-only ruins, streaming, v3 saves, crops, sugarcane regrowth, stateful two-voxel doors, ladders, saplings, slabs/stairs/fences/gates with shape collision and raycasts, finite water flow, recession and persistence.');

@@ -1,11 +1,11 @@
 import './style.css';
 import * as THREE from 'three';
 import { VoxelWorld, BLOCK, BLOCKS, WORLD_HEIGHT, TERRAIN_OFFSET, CHUNK_SIZE, VIEW_DISTANCE } from './world.js';
-import { ITEMS, RECIPES, SMELTING, Inventory, matchRecipe, recipeRequirements, consumeRecipeItems, canFitRecipe, createFurnaceState, tickFurnace, getItemIcon, splitItemStack, mergeItemDrop } from './items.js';
+import { ITEMS, RECIPES, SMELTING, Inventory, matchRecipe, recipeRequirements, consumeRecipeItems, canFitRecipe, createFurnaceState, tickFurnace, getItemIcon, splitItemStack, mergeItemDrop, ENCHANTMENTS, canEnchantStack, getEnchantCost, enchantStack, enchantmentField, getEnchantLevel } from './items.js';
 import { VILLAGER_PROFESSIONS, VILLAGER_OFFERS, TRADE_LEVEL_NAMES, TRADE_LEVEL_XP, getVillagerOffers, getTradeStatus, executeVillagerTrade, getWarehouseIronPickaxeOrder, getWarehouseIronPickaxeOrderStatus, executeWarehouseIronPickaxeOrder } from './trading.js';
-import { createSurvivalState, damageSurvival, healSurvival, eatFood, fallDamage, tickSurvival, MAX_HEALTH, MAX_HUNGER, MAX_OXYGEN } from './survival.js';
+import { createSurvivalState, damageSurvival, healSurvival, eatFood, fallDamage, tickSurvival, addPlayerXp, getPlayerLevel, getXpForLevel, spendPlayerLevels, MAX_HEALTH, MAX_HUNGER, MAX_OXYGEN } from './survival.js';
 import { MonsterManager, MONSTER } from './monsters.js';
-import { SheepManager, SHEEP, ChickenManager, CHICKEN } from './animals.js';
+import { SheepManager, SHEEP, ChickenManager, CHICKEN, CowManager, COW } from './animals.js';
 import { ArrowManager } from './projectiles.js';
 import { VILLAGE_QUEST, REBUILD_QUEST_ID, QUEST_DEFINITIONS, REBUILD_OPTIONS, getActiveQuest, getVillageMineEntrance, getVillageQuestVillage, getVillageQuestStatus, getVillageQuestObjective, acceptVillageQuest, completeVillageQuest, advanceVillageQuest, useExistingIronIngot, chooseVillageRebuild, addQuestLog } from './quest.js';
 import { loadWorldLibrary, getWorldSave, saveWorld, createWorldSlot, deleteWorldSlot, setLastPlayedWorld, WorldSaveConflictError, WorldSaveDeletedError } from './saves.js';
@@ -21,7 +21,7 @@ const smoothstep = (min, max, value) => {
 };
 const CREATIVE_BLOCKS = Object.values(ITEMS).filter((item) => item.type === 'block');
 const CREATIVE_TOOLS = Object.values(ITEMS).filter((item) => item.type === 'tool');
-const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'raw_chicken', 'cooked_chicken', 'feather', 'flint', 'string', 'charcoal', 'map', 'wool', 'oak_sapling', 'birch_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
+const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'raw_chicken', 'cooked_chicken', 'raw_beef', 'cooked_beef', 'leather', 'book', 'feather', 'flint', 'string', 'charcoal', 'map', 'wool', 'oak_sapling', 'birch_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
 const CREATIVE_EQUIPMENT = ['wooden_sword', 'stone_sword', 'iron_sword', 'diamond_sword', 'ruin_blade', 'bow', 'shield', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots', 'diamond_helmet', 'diamond_chestplate', 'diamond_leggings', 'diamond_boots'].map((id) => ITEMS[id]);
 const renderCreativeCards = (items) => items.map((item) => `<button class="recipe-card creative-card ${state.selectedCreativeItem === item.id ? 'active' : ''}" data-creative="${item.id}"><img src="${getItemIcon(item.id)}" alt=""><div><strong>${item.name}</strong><small>无限${item.type === 'tool' ? '工具' : '材料'}</small></div><span>+${Math.min(64, item.maxStack)}</span></button>`).join('');
 
@@ -55,6 +55,9 @@ const ui = {
   map: $('#map-screen'),
   mapGrid: $('#map-grid'),
   mapSummary: $('#map-summary'),
+  enchant: $('#enchant-screen'),
+  enchantItem: $('#enchant-item'),
+  enchantOptions: $('#enchant-options'),
   tooltip: $('#tooltip'),
   importFile: $('#import-file'),
 };
@@ -297,6 +300,7 @@ scene.add(camera);
 const monsterManager = new MonsterManager(scene, { onDeath: dropMonsterLoot });
 const sheepManager = new SheepManager(scene, { onDeath: dropSheepLoot });
 const chickenManager = new ChickenManager(scene, { onDeath: dropChickenLoot });
+const cowManager = new CowManager(scene, { onDeath: dropCowLoot });
 const arrowManager = new ArrowManager(scene, {
   onRecover: (arrow) => spawnItemDrop('arrow', 1, arrow.position.x, arrow.position.y, arrow.position.z),
   onPlayerHit: (damage, source) => hurtPlayer(damage, '骸骨弓手的箭', source),
@@ -400,7 +404,7 @@ function destroyWorld() {
 
 function sanitizeStack(stack) {
   if (!stack || !ITEMS[stack.id] || !Number.isFinite(stack.count) || stack.count <= 0) return null;
-  return { id: stack.id, count: Math.min(stack.count, ITEMS[stack.id].maxStack), durability: stack.durability ?? ITEMS[stack.id].durability ?? null };
+  return { id: stack.id, count: Math.min(stack.count, ITEMS[stack.id].maxStack), durability: stack.durability ?? ITEMS[stack.id].durability ?? null, ...enchantmentField(stack.enchantments) };
 }
 
 function sanitizeFurnaceState(data) {
@@ -527,6 +531,7 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
   state.exploredChunk = `${startChunkX},${startChunkZ}`;
   sheepManager.restore(save?.animals);
   chickenManager.restore(save?.chickens);
+  cowManager.restore(save?.cows);
   if (state.world.ensureVillageMineOre()) state.saveDirty = true;
   state.world.restoreVillageConstructionPreview();
   if (Array.isArray(save?.drops)) {
@@ -534,7 +539,7 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
       const stack = sanitizeStack(data);
       const { x, y, z } = data.position || {};
       if (!stack || ![x, y, z].every(Number.isFinite)) continue;
-      const drop = spawnItemDrop(stack.id, stack.count, x, y, z, stack.durability, false);
+      const drop = spawnItemDrop(stack.id, stack.count, x, y, z, stack.durability, false, stack.enchantments);
       if (!drop) continue;
       drop.mesh.position.set(x, y, z);
       const velocity = data.velocity || {};
@@ -641,6 +646,7 @@ function finishBackToMenu() {
   monsterManager.clear();
   sheepManager.clear();
   chickenManager.clear();
+  cowManager.clear();
   arrowManager.clear();
   keys.clear();
   if (document.pointerLockElement) document.exitPointerLock();
@@ -653,6 +659,7 @@ function finishBackToMenu() {
   ui.trade.classList.add('hidden');
   ui.help.classList.add('hidden');
   ui.map.classList.add('hidden');
+  ui.enchant.classList.add('hidden');
   ui.hud.classList.add('hidden');
   ui.start.classList.remove('hidden');
   refreshSaveButton();
@@ -980,11 +987,9 @@ function updateTarget() {
   }
   camera.getWorldDirection(raycasterDirection);
   const monsterTarget = state.mode === 'survival' ? monsterManager.raycast(camera.position, raycasterDirection) : null;
-  const sheepTarget = state.mode === 'survival' ? sheepManager.raycast(camera.position, raycasterDirection) : null;
-  const chickenTarget = state.mode === 'survival' ? chickenManager.raycast(camera.position, raycasterDirection) : null;
-  const animalTarget = sheepTarget && chickenTarget
-    ? sheepTarget.distance <= chickenTarget.distance ? sheepTarget : chickenTarget
-    : sheepTarget || chickenTarget;
+  const animalTarget = state.mode === 'survival'
+    ? [sheepManager, chickenManager, cowManager].map((manager) => manager.raycast(camera.position, raycasterDirection)).filter(Boolean).sort((a, b) => a.distance - b.distance)[0] || null
+    : null;
   const blockTarget = state.world.raycast(camera.position, raycasterDirection, 6);
   const villagerTarget = state.world.raycastVillager(camera.position, raycasterDirection, 6);
   state.target = monsterTarget && (!blockTarget || monsterTarget.distance < blockTarget.distance)
@@ -1023,7 +1028,8 @@ function updateMining(delta) {
   }
   const held = state.inventory.heldItem();
   const toolMatches = held?.type === 'tool' && held.tool === definition.tool;
-  const speed = state.mode === 'creative' ? 100 : toolMatches ? held.speed : definition.tool === 'pickaxe' ? 0.65 : 1;
+  const efficiency = 1 + getEnchantLevel(held, 'efficiency') * 0.4;
+  const speed = (state.mode === 'creative' ? 100 : toolMatches ? held.speed : definition.tool === 'pickaxe' ? 0.65 : 1) * efficiency;
   const requiredTime = definition.hardness / speed;
   state.mineProgress += delta / requiredTime;
   const stage = clamp(Math.floor(state.mineProgress * crackTextures.length), 0, crackTextures.length - 1);
@@ -1067,11 +1073,11 @@ function getDropMaterial(id) {
   return material;
 }
 
-function spawnItemDrop(id, count, x, y, z, durability = ITEMS[id]?.durability || null, allowMerge = true) {
+function spawnItemDrop(id, count, x, y, z, durability = ITEMS[id]?.durability || null, allowMerge = true, enchantments = null) {
   const item = ITEMS[id];
   if (!item || !Number.isFinite(count) || count <= 0) return null;
   if (allowMerge) {
-    const merged = mergeItemDrop(itemDrops, id, count, item.type === 'tool' ? durability : null, { x, y, z }, 0, null, (from, to) => hasClearVoxelPath(from, to));
+    const merged = mergeItemDrop(itemDrops, id, count, item.type === 'tool' ? durability : null, { x, y, z }, 0, null, (from, to) => hasClearVoxelPath(from, to), enchantments);
     if (merged) {
       state.saveDirty = true;
       return merged;
@@ -1086,6 +1092,7 @@ function spawnItemDrop(id, count, x, y, z, durability = ITEMS[id]?.durability ||
     id,
     count,
     durability: ITEMS[id].type === 'tool' ? durability : null,
+    ...enchantmentField(enchantments),
     mesh,
     velocity: new THREE.Vector3((Math.random() - 0.5) * 2.2, 2.4 + Math.random() * 1.2, (Math.random() - 0.5) * 2.2),
     age: 0,
@@ -1096,12 +1103,12 @@ function spawnItemDrop(id, count, x, y, z, durability = ITEMS[id]?.durability ||
   return drop;
 }
 
-function spillItemStack(id, count, x, y, z, durability = null) {
-  const stacks = splitItemStack(id, count, durability);
+function spillItemStack(id, count, x, y, z, durability = null, enchantments = null) {
+  const stacks = splitItemStack(id, count, durability, enchantments);
   const existingDrops = new Set(itemDrops);
   let spilled = 0;
   for (const stack of stacks) {
-    const drop = spawnItemDrop(stack.id, stack.count, x, y, z, stack.durability, true);
+    const drop = spawnItemDrop(stack.id, stack.count, x, y, z, stack.durability, true, stack.enchantments);
     if (!drop) break;
     spilled += stack.count;
     if (existingDrops.has(drop)) continue;
@@ -1142,7 +1149,7 @@ function hasClearVoxelPath(from, to) {
 
 function collectItemDrop(drop) {
   const previousCount = drop.count;
-  const leftover = state.inventory.addItem(drop.id, previousCount, drop.durability);
+  const leftover = state.inventory.addItem(drop.id, previousCount, drop.durability, drop.enchantments);
   if (drop.id !== 'iron_ore' || state.mode !== 'survival') return leftover;
   if (leftover < previousCount) {
     notifyVillageQuestEvent('iron_ore_picked_up');
@@ -1212,7 +1219,7 @@ function updateItemDrops(delta) {
       if (drop.mergeOnGround) {
         drop.mergeOnGround = false;
         const point = drop.mesh.position;
-        const merged = mergeItemDrop(itemDrops, drop.id, drop.count, ITEMS[drop.id].type === 'tool' ? drop.durability : null, point, drop.age, drop, (from, to) => hasClearVoxelPath(from, to));
+        const merged = mergeItemDrop(itemDrops, drop.id, drop.count, ITEMS[drop.id].type === 'tool' ? drop.durability : null, point, drop.age, drop, (from, to) => hasClearVoxelPath(from, to), drop.enchantments);
         if (merged) {
           removeItemDrop(index);
           state.saveDirty = true;
@@ -1314,20 +1321,20 @@ function breakBlock() {
       spawnItemDrop(drop.id, drop.count, target.x, target.y, target.z);
     }
   }
+  if (state.mode === 'survival' && canHarvest) {
+    const miningXp = { [BLOCK.COAL_ORE]: 3, [BLOCK.IRON_ORE]: 5, [BLOCK.DIAMOND_ORE]: 8, [BLOCK.EMERALD_ORE]: 6 };
+    if (miningXp[target.id]) grantPlayerXp(miningXp[target.id]);
+  }
   if (state.mode === 'survival' && held?.type === 'tool') {
     const stack = state.inventory.slots[state.inventory.selected];
-    stack.durability--;
-    if (stack.durability <= 0) {
-      state.inventory.slots[state.inventory.selected] = null;
-      toast(`${held.name}已损坏`, 'error');
-    }
+    if (state.inventory.damageStack(stack)) toast(`${held.name}已损坏`, 'error');
   }
   if (target.id === BLOCK.FURNACE) {
     const key = `${target.x},${target.y},${target.z}`;
     const furnace = state.furnaces.get(key);
     if (furnace) {
       for (const stack of furnace.slots) {
-        if (stack) spillItemStack(stack.id, stack.count, target.x, target.y, target.z, stack.durability);
+        if (stack) spillItemStack(stack.id, stack.count, target.x, target.y, target.z, stack.durability, stack.enchantments);
       }
     }
     state.furnaces.delete(key);
@@ -1337,7 +1344,7 @@ function breakBlock() {
     const chest = state.chests.get(key);
     if (chest) {
       for (const stack of chest) {
-        if (stack) spillItemStack(stack.id, stack.count, target.x, target.y, target.z, stack.durability);
+        if (stack) spillItemStack(stack.id, stack.count, target.x, target.y, target.z, stack.durability, stack.enchantments);
       }
     }
     state.chests.delete(key);
@@ -1458,13 +1465,7 @@ function useHoe() {
     return true;
   }
   if (!state.world.setBlock(target.x, target.y, target.z, BLOCK.FARMLAND)) return false;
-  if (state.mode !== 'creative') {
-    stack.durability--;
-    if (stack.durability <= 0) {
-      state.inventory.slots[state.inventory.selected] = null;
-      toast(`${ITEMS[stack.id].name}已损坏`, 'error');
-    }
-  }
+  if (state.mode !== 'creative' && state.inventory.damageStack(stack)) toast(`${ITEMS[stack.id].name}已损坏`, 'error');
   spawnParticles(target.x, target.y, target.z, '#8a6245', 6);
   playSound('place');
   state.saveDirty = true;
@@ -1536,6 +1537,7 @@ function interactBlock() {
   if (!state.target) return false;
   if (state.target.type === 'animal') {
     if (state.target.entity.species === 'chicken') feedChicken(state.target.entity);
+    else if (state.target.entity.species === 'cow') feedCow(state.target.entity);
     else if (state.inventory.heldItem()?.tool === 'shears') shearSheep(state.target.entity);
     else feedSheep(state.target.entity);
     return true;
@@ -1562,7 +1564,8 @@ function interactBlock() {
     state.world.toggleBlockState(state.target.x, state.target.y, state.target.z);
     state.saveDirty = true;
     playSound('place');
-  } else if (state.target.id === BLOCK.ANVIL) {
+  } else if (state.target.id === BLOCK.ENCHANTING_TABLE) openEnchant();
+  else if (state.target.id === BLOCK.ANVIL) {
     const stack = state.inventory.slots[state.inventory.selected];
     const upgrades = { stone_pickaxe: 'iron_pickaxe', stone_axe: 'iron_axe', stone_shovel: 'iron_shovel', stone_hoe: 'iron_hoe' };
     const output = upgrades[stack?.id];
@@ -1671,7 +1674,7 @@ function dropHeldItem() {
   const position = player.position.clone();
   position.y += 1.25;
   position.addScaledVector(raycasterDirection, 0.75);
-  const drop = spawnItemDrop(stack.id, 1, 0, 0, 0, stack.durability, false);
+  const drop = spawnItemDrop(stack.id, 1, 0, 0, 0, stack.durability, false, stack.enchantments);
   if (!drop) return;
   drop.mesh.position.copy(position);
   drop.velocity.copy(raycasterDirection).multiplyScalar(4);
@@ -1688,7 +1691,7 @@ function returnCursorItem() {
   if (!cursor) return;
   const leftover = state.inventory.addItem(cursor.id, cursor.count, cursor.durability);
   if (leftover) {
-    spillItemStack(cursor.id, leftover, player.position.x, player.position.y, player.position.z, cursor.durability);
+    spillItemStack(cursor.id, leftover, player.position.x, player.position.y, player.position.z, cursor.durability, cursor.enchantments);
     toast('背包已满，手持物品已掉落在身边', 'error');
   }
   state.inventory.cursor = null;
@@ -1702,7 +1705,7 @@ function returnCraftItems() {
     if (!stack) continue;
     const leftover = state.inventory.addItem(stack.id, stack.count, stack.durability);
     if (leftover) {
-      spillItemStack(stack.id, leftover, player.position.x, player.position.y, player.position.z, stack.durability);
+      spillItemStack(stack.id, leftover, player.position.x, player.position.y, player.position.z, stack.durability, stack.enchantments);
       spilled = true;
     }
     state.craftSlots[index] = null;
@@ -1717,6 +1720,53 @@ function setCraftSize(size) {
   returnCraftItems();
   state.craftSlots.fill(null);
   state.craftSize = size;
+}
+
+function renderEnchantOptions() {
+  const stack = state.inventory.heldItem();
+  if (!stack || !ITEMS[stack.id]?.durability) {
+    ui.enchantItem.textContent = '请先在快捷栏手持可附魔的工具或护甲';
+    ui.enchantOptions.innerHTML = '';
+    return;
+  }
+  const level = getPlayerLevel(state.survival.xp);
+  const current = stack.enchantments || {};
+  ui.enchantItem.innerHTML = `<strong>${ITEMS[stack.id].name}</strong><span>玩家等级 ${level} · 当前经验 ${state.survival.xp}</span>`;
+  ui.enchantOptions.innerHTML = Object.entries(ENCHANTMENTS).map(([id, definition]) => {
+    if (!canEnchantStack(stack, id)) return '';
+    const currentLevel = current[id] || 0;
+    const maxed = currentLevel >= definition.maxLevel;
+    const cost = getEnchantCost(id, currentLevel);
+    const disabled = maxed || level < cost;
+    return `<button data-enchant="${id}" ${disabled ? 'disabled' : ''}><strong>${definition.name} ${currentLevel}/${definition.maxLevel}</strong><span>${maxed ? '已满级' : `消耗 ${cost} 级`}</span></button>`;
+  }).join('') || '<p class="help-note">这件装备没有可用附魔。</p>';
+}
+
+function openEnchant() {
+  if (!state.gameStarted || state.paused || !state.world) return;
+  state.modal = 'enchant';
+  state.mining = false;
+  renderEnchantOptions();
+  ui.enchant.classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+
+function applyEnchant(id) {
+  const stack = state.inventory.heldItem();
+  if (!stack || !canEnchantStack(stack, id)) return;
+  const current = getEnchantLevel(stack, id);
+  const cost = getEnchantCost(id, current);
+  if (getPlayerLevel(state.survival.xp) < cost) {
+    toast('玩家等级不足，继续挖矿或击败怪物获得经验');
+    return;
+  }
+  if (!enchantStack(stack, id)) return;
+  spendPlayerLevels(state.survival, cost);
+  state.saveDirty = true;
+  toast(`${ITEMS[stack.id].name}获得${ENCHANTMENTS[id].name} ${current + 1}`);
+  playSound('pickup');
+  refreshHotbar();
+  renderEnchantOptions();
 }
 
 function openMap() {
@@ -1799,7 +1849,15 @@ function findBedRespawn() {
   return { point, reason: point ? '已返回床边重生点' : '床旁没有安全位置，已返回世界出生点' };
 }
 
+function grantPlayerXp(amount) {
+  if (state.mode !== 'survival' || state.survival.dead) return;
+  const levels = addPlayerXp(state.survival, amount);
+  state.saveDirty = true;
+  if (levels > 0) toast(`玩家等级提升 · ${getPlayerLevel(state.survival.xp)} 级`);
+}
+
 function dropMonsterLoot(entity) {
+  grantPlayerXp(entity.ranged ? 8 : 5);
   if (entity.ranged) {
     spawnItemDrop('arrow', 1 + Math.floor(Math.random() * 2), entity.position.x, entity.position.y + 0.4, entity.position.z);
     spawnItemDrop('string', Math.random() < 0.5 ? 1 : 0, entity.position.x, entity.position.y + 0.4, entity.position.z);
@@ -1820,6 +1878,12 @@ function dropChickenLoot(entity) {
   state.saveDirty = true;
 }
 
+function dropCowLoot(entity) {
+  spawnItemDrop('raw_beef', Math.random() < 0.4 ? 2 : 1, entity.position.x, entity.position.y + 0.5, entity.position.z);
+  spawnItemDrop('leather', 1 + Math.floor(Math.random() * 2), entity.position.x, entity.position.y + 0.5, entity.position.z);
+  state.saveDirty = true;
+}
+
 function shearSheep(entity) {
   const wool = sheepManager.shear(entity);
   if (!wool) {
@@ -1829,11 +1893,7 @@ function shearSheep(entity) {
   const leftover = state.inventory.addItem('wool', wool);
   if (leftover) spillItemStack('wool', leftover, player.position.x, player.position.y, player.position.z);
   const stack = state.inventory.slots[state.inventory.selected];
-  stack.durability--;
-  if (stack.durability <= 0) {
-    state.inventory.slots[state.inventory.selected] = null;
-    toast('剪刀已损坏', 'error');
-  }
+  if (state.inventory.damageStack(stack)) toast('剪刀已损坏', 'error');
   state.saveDirty = true;
   refreshHotbar();
   playSound('pickup');
@@ -1868,6 +1928,20 @@ function feedChicken(entity) {
   return true;
 }
 
+function feedCow(entity) {
+  const stack = state.inventory.slots[state.inventory.selected];
+  if (stack?.id !== 'wheat' || !cowManager.feed(entity)) {
+    toast('手持小麦右键喂牛；两只成年牛会繁殖小牛');
+    return false;
+  }
+  state.inventory.consumeSelected();
+  state.saveDirty = true;
+  refreshHotbar();
+  playSound('pickup');
+  toast('牛吃下了小麦；再喂一只成年牛即可繁殖');
+  return true;
+}
+
 function startBowCharge() {
   if (state.inventory.heldItem()?.tool !== 'bow' || player.attackTimer > 0) return false;
   if (state.mode === 'survival' && state.inventory.countItem('arrow') <= 0) {
@@ -1894,11 +1968,7 @@ function releaseBow() {
   if (state.mode === 'survival') {
     state.inventory.removeItem('arrow', 1);
     const stack = state.inventory.slots[state.inventory.selected];
-    stack.durability--;
-    if (stack.durability <= 0) {
-      state.inventory.slots[state.inventory.selected] = null;
-      toast('弓已损坏', 'error');
-    }
+    if (state.inventory.damageStack(stack)) toast('弓已损坏', 'error');
   }
   state.bowCharge = 0;
   player.attackTimer = 0.45;
@@ -1912,30 +1982,23 @@ function attackMonster() {
   if (player.attackTimer > 0 || state.survival.dead) return false;
   camera.getWorldDirection(raycasterDirection);
   const monsterTarget = monsterManager.raycast(camera.position, raycasterDirection);
-  const sheepTarget = monsterTarget ? null : sheepManager.raycast(camera.position, raycasterDirection);
-  const chickenTarget = monsterTarget ? null : chickenManager.raycast(camera.position, raycasterDirection);
-  const animalTarget = sheepTarget && chickenTarget
-    ? sheepTarget.distance <= chickenTarget.distance ? sheepTarget : chickenTarget
-    : sheepTarget || chickenTarget;
+  const animalTarget = monsterTarget ? null : [sheepManager, chickenManager, cowManager]
+    .map((manager) => manager.raycast(camera.position, raycasterDirection)).filter(Boolean).sort((a, b) => a.distance - b.distance)[0] || null;
   const target = monsterTarget || animalTarget;
   if (!target) return false;
   const held = state.inventory.heldItem();
   const damage = state.mode === 'creative' ? 100 : held?.tool === 'sword' ? held.damage : 1;
   player.attackTimer = held?.tool === 'sword' ? 0.42 : 0.55;
-  const manager = target.type === 'monster' ? monsterManager : target.entity.species === 'chicken' ? chickenManager : sheepManager;
+  const manager = target.type === 'monster' ? monsterManager : target.entity.species === 'chicken' ? chickenManager : target.entity.species === 'cow' ? cowManager : sheepManager;
   const result = manager.hit(target.entity, damage, player.position);
   spawnParticles(target.entity.position.x, target.entity.position.y + 1, target.entity.position.z, target.type === 'monster' ? '#78965c' : target.entity.species === 'chicken' ? '#f1efe4' : '#e8e4d8', 8);
   playSound('break');
   if (state.mode === 'survival' && held?.type === 'tool' && target.type === 'monster') {
     const stack = state.inventory.slots[state.inventory.selected];
-    stack.durability--;
-    if (stack.durability <= 0) {
-      state.inventory.slots[state.inventory.selected] = null;
-      toast(`${held.name}已损坏`, 'error');
-    }
+    if (state.inventory.damageStack(stack)) toast(`${held.name}已损坏`, 'error');
     refreshHotbar();
   }
-  if (result.died) toast(target.type === 'monster' ? `${MONSTER.name}已击败 · 掉落腐肉` : target.entity.species === 'chicken' ? '鸡已倒下 · 掉落生鸡肉与羽毛' : '羊已倒下 · 掉落生羊肉与羊毛');
+  if (result.died) toast(target.type === 'monster' ? `${MONSTER.name}已击败 · 掉落腐肉` : target.entity.species === 'chicken' ? '鸡已倒下 · 掉落生鸡肉与羽毛' : target.entity.species === 'cow' ? '牛已倒下 · 掉落生牛肉与皮革' : '羊已倒下 · 掉落生羊肉与羊毛');
   updateTarget();
   return result.applied > 0;
 }
@@ -1949,12 +2012,7 @@ function activeShieldStack() {
 function damageShield() {
   const shield = activeShieldStack();
   if (!shield) return;
-  shield.durability--;
-  if (shield.durability <= 0) {
-    if (state.inventory.slots[state.inventory.selected] === shield) state.inventory.slots[state.inventory.selected] = null;
-    else state.inventory.offhand = null;
-    toast('盾牌已损坏', 'error');
-  }
+  if (state.inventory.damageStack(shield)) toast('盾牌已损坏', 'error');
   refreshHotbar();
 }
 
@@ -1975,7 +2033,10 @@ function hurtPlayer(amount, reason, source = null) {
     }
   }
   const defense = state.inventory.armorDefense();
-  const result = damageSurvival(state.survival, Math.max(0, amount - defense), { reason });
+  const protection = state.inventory.protectionLevel();
+  const reduction = Math.min(0.8, defense * 0.04 + protection * 0.04);
+  const reducedDamage = amount > 0 ? Math.max(1, Math.round(amount * (1 - reduction))) : 0;
+  const result = damageSurvival(state.survival, reducedDamage, { reason });
   if (!result.applied) return result;
   state.inventory.damageArmor();
   state.saveDirty = true;
@@ -1994,7 +2055,7 @@ function killPlayer(reason = '你倒在了荒野中') {
   state.deathLocation = { x: player.position.x, y: player.position.y, z: player.position.z };
   const stacks = [...state.inventory.slots, state.inventory.offhand, ...state.inventory.armor, state.inventory.cursor, ...state.craftSlots].filter(Boolean);
   stacks.forEach((stack, index) => {
-    const drop = spawnItemDrop(stack.id, stack.count, player.position.x, player.position.y, player.position.z, stack.durability, false);
+    const drop = spawnItemDrop(stack.id, stack.count, player.position.x, player.position.y, player.position.z, stack.durability, false, stack.enchantments);
     if (!drop) return;
     const angle = index * 2.399;
     drop.velocity.set(Math.cos(angle) * 1.8, 2.5 + (index % 3) * 0.35, Math.sin(angle) * 1.8);
@@ -2007,7 +2068,7 @@ function killPlayer(reason = '你倒在了荒野中') {
   state.shieldBlocking = false;
   state.modal = 'death';
   state.paused = false;
-  ['inventory-screen', 'trade-screen', 'quest-log-screen', 'map-screen', 'help-screen', 'pause-screen'].forEach((id) => $(`#${id}`).classList.add('hidden'));
+  ['inventory-screen', 'trade-screen', 'quest-log-screen', 'map-screen', 'enchant-screen', 'help-screen', 'pause-screen'].forEach((id) => $(`#${id}`).classList.add('hidden'));
   ui.death.classList.remove('hidden');
   $('#death-reason').textContent = reason;
   $('#death-respawn-info').textContent = `全部物品已掉落在 ${Math.floor(player.position.x)}, ${Math.floor(player.position.y)}, ${Math.floor(player.position.z)}。重生后可返回拾取。`;
@@ -2026,7 +2087,7 @@ function respawnPlayer() {
   player.grounded = false;
   player.peakY = -Infinity;
   player.attackTimer = 0;
-  state.survival = createSurvivalState({ deaths: state.survival.deaths });
+  state.survival = createSurvivalState({ deaths: state.survival.deaths, xp: state.survival.xp });
   state.paused = false;
   state.modal = null;
   state.target = null;
@@ -2091,13 +2152,21 @@ function openChest(x, y, z, forceStorage = false) {
   const ruinId = state.world.getRuinChestId(x, y, z);
   const firstRuinClaim = ruinId && !state.exploration.claimedRuins.includes(ruinId);
   if (!state.chests.has(key) || firstRuinClaim) {
-    const slots = firstRuinClaim ? Array(27).fill(null) : state.chests.get(key) || Array(27).fill(null);
+    const slots = state.chests.get(key) || Array(27).fill(null);
     if (firstRuinClaim) {
-      slots[0] = { id: 'ruin_blade', count: 1, durability: ITEMS.ruin_blade.durability };
-      slots[1] = { id: 'emerald', count: 3, durability: null };
-      slots[2] = { id: 'diamond', count: 1, durability: null };
-      state.exploration.claimedRuins.push(ruinId);
-      toast('发现遗迹战利品：遗迹长剑、绿宝石与钻石');
+      const emptySlots = slots.map((stack, index) => stack ? -1 : index).filter((index) => index >= 0);
+      if (emptySlots.length < 3) {
+        toast('遗迹箱剩余空位不足，先取出一些物品再领取奖励');
+      } else {
+        const loot = [
+          { id: 'ruin_blade', count: 1, durability: ITEMS.ruin_blade.durability },
+          { id: 'emerald', count: 3, durability: null },
+          { id: 'diamond', count: 1, durability: null },
+        ];
+        loot.forEach((stack, index) => { slots[emptySlots[index]] = stack; });
+        state.exploration.claimedRuins.push(ruinId);
+        toast('发现遗迹战利品：遗迹长剑、绿宝石与钻石');
+      }
     }
     state.chests.set(key, slots);
     state.saveDirty = true;
@@ -2431,6 +2500,13 @@ function handleTradeClick(event) {
 
 function closeModal() {
   if (!state.modal || state.survival.dead) return;
+  if (state.modal === 'enchant') {
+    state.modal = null;
+    ui.enchant.classList.add('hidden');
+    setPointerLockFailed(state.pointerLockFailed);
+    requestPointerLock();
+    return;
+  }
   if (state.modal === 'map') {
     state.modal = null;
     ui.map.classList.add('hidden');
@@ -2981,6 +3057,7 @@ function serializeSave() {
     exploration: state.exploration,
     animals: sheepManager.serialize(),
     chickens: chickenManager.serialize(),
+    cows: cowManager.serialize(),
     craftSlots: state.craftSlots,
     craftSize: state.craftSize,
     cursor: state.inventory.cursor,
@@ -2988,6 +3065,7 @@ function serializeSave() {
       id: drop.id,
       count: drop.count,
       durability: drop.durability,
+      enchantments: drop.enchantments,
       position: { x: drop.mesh.position.x, y: drop.mesh.position.y, z: drop.mesh.position.z },
       velocity: { x: drop.velocity.x, y: drop.velocity.y, z: drop.velocity.z },
       age: drop.age,
@@ -3220,6 +3298,11 @@ function refreshHud() {
     $(`#${name}-text`).textContent = `${Math.ceil(value)} / ${max}`;
   });
   $('#oxygen-row').classList.toggle('hidden', survival.oxygen >= MAX_OXYGEN);
+  const playerLevel = getPlayerLevel(survival.xp);
+  const levelFloor = getXpForLevel(playerLevel);
+  const levelCeiling = getXpForLevel(playerLevel + 1);
+  $('#xp-fill').style.width = `${clamp((survival.xp - levelFloor) / Math.max(1, levelCeiling - levelFloor), 0, 1) * 100}%`;
+  $('#xp-text').textContent = `${playerLevel} 级`;
   const village = state.world.findNearestVillage(player.position.x, player.position.z);
   const villageInfo = $('#village-info');
   const quest = state.world.quest;
@@ -3475,6 +3558,11 @@ function bindEvents() {
   $('#close-quest-log-btn').addEventListener('click', closeModal);
   $('#map-btn').addEventListener('click', openMap);
   $('#close-map-btn').addEventListener('click', closeModal);
+  $('#close-enchant-btn').addEventListener('click', closeModal);
+  ui.enchantOptions.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-enchant]');
+    if (button) applyEnchant(button.dataset.enchant);
+  });
   $('#sort-trade-inventory-btn').addEventListener('click', () => {
     state.inventory.sort();
     state.saveDirty = true;
@@ -3677,13 +3765,17 @@ function animate() {
       daylight: !night,
       active: !state.paused && !state.modal && !state.survival.dead,
     });
+    cowManager.update(delta, state.world, player.position, {
+      daylight: !night,
+      active: !state.paused && !state.modal && !state.survival.dead,
+    });
     monsterManager.update(delta, state.world, player.position, {
       night,
       active: !state.paused && !state.modal && !state.survival.dead,
       onAttack: (damage, source) => hurtPlayer(damage, MONSTER.name, source),
       onRangedAttack: (entity, direction) => arrowManager.shoot(entity.position.clone().add(new THREE.Vector3(0, 1.45, 0)), direction, 'skeleton'),
     });
-    if (!state.paused && !state.modal && !state.survival.dead) arrowManager.update(delta, state.world, player.position, monsterManager, sheepManager, chickenManager);
+    if (!state.paused && !state.modal && !state.survival.dead) arrowManager.update(delta, state.world, player.position, monsterManager, sheepManager, chickenManager, cowManager);
   }
   updateCamera(delta);
   updateEnvironment(delta);

@@ -475,9 +475,20 @@ kbd { font-family: inherit; }
 .map-summary { display: flex; justify-content: space-between; gap: 16px; padding: 13px 15px; border: 1px solid var(--line); background: rgba(255,255,255,.03); }
 .map-summary strong { color: #e8c56b; }
 .map-summary span { color: #aab9ae; text-align: right; }
+.xp-row i { background: linear-gradient(90deg, #6fbf4b, #b7e56b); }
+.enchant-card { width: min(620px, calc(100vw - 32px)); }
+.enchant-item { display: flex; justify-content: space-between; gap: 16px; margin: 18px 0 14px; padding: 14px 16px; border: 1px solid var(--line); background: rgba(139,92,196,.12); }
+.enchant-item strong { color: #d9b6ff; }
+.enchant-item span { color: #b9acc9; }
+.enchant-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.enchant-options button { display: flex; flex-direction: column; gap: 7px; padding: 16px 12px; border: 1px solid #5c4675; background: rgba(139,92,196,.14); color: #ead9ff; cursor: pointer; }
+.enchant-options button:disabled { opacity: .42; cursor: not-allowed; }
+.enchant-options button span { color: #bfa8d8; font-size: 12px; }
 @media (max-width: 560px) {
   .map-grid { gap: 2px; }
   .map-cell { font-size: 10px; }
   .map-summary { flex-direction: column; gap: 6px; }
   .map-summary span { text-align: left; }
+  .enchant-options { grid-template-columns: 1fr; }
+  .enchant-item { flex-direction: column; gap: 6px; }
 }

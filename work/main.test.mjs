@@ -2,6 +2,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { createFurnaceState, tickFurnace, ITEMS, matchRecipe, recipeRequirements, consumeRecipeItems } from '../src/items.js';
+
+function damageTestStack(stack) {
+  stack.durability--;
+  if (stack.durability > 0) return false;
+  if (this.slots) this.slots = this.slots.map((entry) => entry === stack ? null : entry);
+  if (this.offhand === stack) this.offhand = null;
+  if (this.armor) this.armor = this.armor.map((entry) => entry === stack ? null : entry);
+  return true;
+}
 import { createSurvivalState, eatFood, healSurvival } from '../src/survival.js';
 import { BLOCK } from '../src/world.js';
 
@@ -16,7 +25,7 @@ function runIronHarvest(held) {
   const harvestState = {
     mode: 'survival', target,
     world: { quest: { quests: {} }, setBlock() { return true; } },
-    inventory: { heldItem: () => held, slots: [{ durability: 10 }], selected: 0 },
+    inventory: { heldItem: () => held, slots: [{ durability: 10 }], selected: 0, damageStack: damageTestStack },
     mineProgress: 0, mineTargetKey: '', saveDirty: false,
   };
   const harvest = new Function('state', 'BLOCK', 'BLOCKS', 'REBUILD_QUEST_ID', 'spawnParticles', 'playSound', 'spawnItemDrop', 'notifyVillageQuestEvent', 'refreshHotbar', 'updateTarget', `${harvestSection}; return breakBlock;`)(
@@ -69,10 +78,17 @@ assert.deepEqual(runIronPickup({ leftover: 1, now: 11000, lastNotice: 10000 }).t
 assert.deepEqual(runIronPickup({ leftover: 1, phase: 'smelting' }).toasts, [], 'non-mining phases do not show the iron pickup hint');
 assert.deepEqual(runIronPickup({ mode: 'creative' }).events, [], 'creative pickups do not advance survival quests');
 
-assert.match(source, /spawnItemDrop\(stack\.id, stack\.count, x, y, z, stack\.durability, false\)/, 'save loading must disable runtime drop merging');
+assert.match(source, /spawnItemDrop\(stack\.id, stack\.count, x, y, z, stack\.durability, false, stack\.enchantments\)/, 'save loading must disable runtime drop merging and preserve enchantments');
 assert.match(source, /exploration: state\.exploration/, 'exploration map records are included in world saves');
 assert.match(source, /state\.exploration = restoreExplorationState\(save\?\.exploration\)/, 'exploration map records restore from world saves');
 assert.match(source, /getRuinChestId\(x, y, z\)[\s\S]*?claimedRuins\.includes\(ruinId\)[\s\S]*?ruin_blade/, 'ruin chests receive unique loot only before the independent ruin claim is recorded');
+assert.match(source, /BLOCK\.ENCHANTING_TABLE\) openEnchant\(\)/, 'enchanting tables open the enchantment interface');
+assert.match(source, /getEnchantLevel\(held, 'efficiency'\)/, 'efficiency enchants affect mining speed');
+assert.match(source, /inventory\.damageStack\(stack\)/, 'tool durability uses the unbreaking-aware damage path');
+assert.match(source, /addPlayerXp\(state\.survival, amount\)/, 'player experience is persisted through survival state');
+assert.match(source, /cows: cowManager\.serialize\(\)/, 'cow state is included in world saves');
+assert.match(source, /cowManager\.restore\(save\?\.cows\)/, 'cow state is restored from world saves');
+assert.match(source, /function feedCow[\s\S]*?wheat/, 'cows are bred with renewable wheat');
 assert.match(source, /chickens: chickenManager\.serialize\(\)/, 'chicken state is included in world saves');
 assert.match(source, /chickenManager\.restore\(save\?\.chickens\)/, 'chicken state is restored from world saves');
 assert.match(source, /function feedChicken[\s\S]*?wheat_seeds/, 'chickens are bred with renewable wheat seeds');
@@ -231,10 +247,10 @@ const callsBeforeCoincidentPath = clearScenario.raycastCalls;
 assert.equal(clearScenario.controls.hasClearVoxelPath(clearScenario.drop.mesh.position, clearScenario.drop.mesh.position), true, 'coincident endpoints have a clear path');
 assert.equal(clearScenario.raycastCalls, callsBeforeCoincidentPath, 'coincident endpoints do not need a raycast');
 
-assert.match(source, /spawnItemDrop\(stack\.id, 1, 0, 0, 0, stack\.durability, false\)/, 'Q drops do not merge at the spawn helper origin');
+assert.match(source, /spawnItemDrop\(stack\.id, 1, 0, 0, 0, stack\.durability, false, stack\.enchantments\)/, 'Q drops do not merge at the spawn helper origin and preserve enchantments');
 assert.match(source, /drop\.mesh\.position\.copy\(position\)/, 'Q drops move to their calculated throw position before merging');
 assert.match(source, /if \(drop\.mergeOnGround\)/, 'Q drops merge only after landing');
-assert.match(source, /drop\.age, drop, \(from, to\) => hasClearVoxelPath\(from, to\)\);/, 'landing merges exclude the current drop and check voxel line of sight');
+assert.match(source, /drop\.age, drop, \(from, to\) => hasClearVoxelPath\(from, to\), drop\.enchantments\);/, 'landing merges exclude the current drop, check voxel line of sight, and preserve enchantments');
 assert.ok((source.match(/mergeItemDrop\([^\n]*hasClearVoxelPath/g) || []).length >= 2, 'spawn and landing merges share the voxel occlusion check');
 
 assert.match(source, /state\.temporaryWorld && silent/, 'temporary worlds skip noisy automatic save retries');
@@ -293,7 +309,7 @@ assert.match(importHandler, /await createWorldSlot\(localStorage, snapshot\)[\s\
 assert.match(source, /function loadWorldById\(id\) \{\s*if \(state\.worldSwitchPending\) return;/, 'loading another world is blocked during creation');
 const spillHandler = source.slice(source.indexOf('function spillItemStack'), source.indexOf('function clearItemDrops'));
 assert.match(spillHandler, /const existingDrops = new Set\(itemDrops\)/, 'spills track pre-existing drop stacks');
-assert.match(spillHandler, /spawnItemDrop\(stack\.id, stack\.count, x, y, z, stack\.durability, true\)/, 'spills use the same finite-radius drop merging path');
+assert.match(spillHandler, /spawnItemDrop\(stack\.id, stack\.count, x, y, z, stack\.durability, true, stack\.enchantments\)/, 'spills use the same finite-radius drop merging path and preserve enchantments');
 assert.match(spillHandler, /if \(existingDrops\.has\(drop\)\) continue;[\s\S]*?drop\.mesh\.position\.set/, 'merged old stacks are never repositioned by spills');
 assert.doesNotMatch(source, /ITEM_DROP_COMPACT_THRESHOLD/, 'drop merging no longer has a threshold-based remote compaction mode');
 assert.doesNotMatch(source, /mergeItemDrop\([^\n]*itemDrops\.length/, 'mining and Q landing merges never enable distance-free compaction');
@@ -413,8 +429,12 @@ const openRuinChest = new Function('state', 'ITEMS', 'chestKeyForBlock', 'toast'
   ruinChestState, ITEMS, (x, y, z) => `${x},${y},${z}`, (message) => ruinChestToasts.push(message),
   { inventory: { classList: { add() {}, remove() {} } }, trade: { classList: { add() {} } } }, () => {}, { pointerLockElement: null },
 );
+const legacyRuinSlots = Array(27).fill(null);
+legacyRuinSlots[0] = { id: 'dirt', count: 17, durability: null };
+ruinChestState.chests.set('4,8,12', legacyRuinSlots);
 openRuinChest(4, 8, 12);
-assert.equal(ruinChestState.chests.get('4,8,12')[0].id, 'ruin_blade', 'the first ruin chest opening grants the unique blade');
+assert.deepEqual(ruinChestState.chests.get('4,8,12')[0], { id: 'dirt', count: 17, durability: null }, 'legacy ruin chest inventory is never overwritten');
+assert.equal(ruinChestState.chests.get('4,8,12')[1].id, 'ruin_blade', 'the first ruin chest opening merges the unique blade into an empty slot');
 assert.deepEqual(ruinChestState.exploration.claimedRuins, ['1,1'], 'the ruin reward claim is recorded independently of the chest');
 ruinChestState.chests.get('4,8,12').fill(null);
 ruinChestState.chests.delete('4,8,12');
@@ -999,7 +1019,7 @@ const hoeWorldBlocks = new Map([['4,8,3', hoeBlocks.DIRT], ['4,9,3', hoeBlocks.A
 const hoeState = {
   mode: 'survival',
   target: { type: 'block', id: hoeBlocks.DIRT, x: 4, y: 8, z: 3 },
-  inventory: { slots: [{ id: 'wooden_hoe', count: 1, durability: 3 }], selected: 0 },
+  inventory: { slots: [{ id: 'wooden_hoe', count: 1, durability: 3 }], selected: 0, damageStack: damageTestStack },
   world: {
     inBounds() { return true; },
     getBlock(x, y, z) { return hoeWorldBlocks.get(`${x},${y},${z}`) ?? hoeBlocks.AIR; },
@@ -1135,7 +1155,7 @@ assert.equal(foodState.inventory.slots.find((stack) => stack?.id === 'bowl')?.co
 
 const shearSection = source.slice(source.indexOf('function dropSheepLoot'), source.indexOf('function feedSheep'));
 const shearState = {
-  inventory: { slots: [{ id: 'shears', count: 1, durability: 10 }], selected: 0, addItem: () => 0 },
+  inventory: { slots: [{ id: 'shears', count: 1, durability: 10 }], selected: 0, addItem: () => 0, damageStack: damageTestStack },
   saveDirty: false,
 };
 const shearRuntime = new Function('state', 'player', 'sheepManager', 'spawnItemDrop', 'spillItemStack', 'refreshHotbar', 'playSound', 'toast', `${shearSection}; return shearSheep;`)(
@@ -1180,15 +1200,17 @@ const attackState = {
   inventory: {
     heldItem: () => ITEMS.stone_sword, selected: 0,
     slots: [{ id: 'stone_sword', count: 1, durability: 132 }],
+    damageStack: damageTestStack,
   },
 };
 const attackHits = [];
 const attackMessages = [];
 const attackPlayer = { position: new THREE.Vector3(), attackTimer: 0 };
 const attackCamera = { position: new THREE.Vector3(), getWorldDirection(direction) { direction.set(0, 0, -1); } };
-const attackRuntime = new Function('state', 'player', 'camera', 'monsterManager', 'sheepManager', 'chickenManager', 'MONSTER', 'ITEMS', 'raycasterDirection', 'spawnParticles', 'playSound', 'toast', 'refreshHotbar', 'updateTarget', `${attackFunction}; return attackMonster;`)(
+const attackRuntime = new Function('state', 'player', 'camera', 'monsterManager', 'sheepManager', 'chickenManager', 'cowManager', 'MONSTER', 'ITEMS', 'raycasterDirection', 'spawnParticles', 'playSound', 'toast', 'refreshHotbar', 'updateTarget', `${attackFunction}; return attackMonster;`)(
   attackState, attackPlayer, attackCamera,
   { raycast: () => ({ type: 'monster', entity: { position: new THREE.Vector3() } }), hit(entity, damage) { attackHits.push(damage); return { applied: damage, died: false }; } },
+  { raycast: () => null },
   { raycast: () => null },
   { raycast: () => null },
   { name: '荒野腐尸' }, ITEMS, new THREE.Vector3(), () => {}, () => {}, (message) => attackMessages.push(message), () => {}, () => {},
@@ -1202,7 +1224,7 @@ const bowSection = source.slice(source.indexOf('function startBowCharge'), sourc
 const bowShots = [];
 const bowState = {
   gameStarted: true, paused: false, modal: null, mode: 'survival', survival: { dead: false }, bowCharging: true, bowCharge: 1, saveDirty: false,
-  inventory: { heldItem: () => ITEMS.bow, countItem: () => 5, removeItem(id, count) { this.arrows -= count; }, arrows: 5, slots: [{ id: 'bow', durability: 385 }], selected: 0 },
+  inventory: { heldItem: () => ITEMS.bow, countItem: () => 5, removeItem(id, count) { this.arrows -= count; }, arrows: 5, slots: [{ id: 'bow', durability: 385 }], selected: 0, damageStack: damageTestStack },
 };
 const bowCamera = { position: new THREE.Vector3(), getWorldDirection(direction) { direction.set(0, 0, -1); } };
 const bowRuntime = new Function('state', 'player', 'camera', 'arrowManager', 'ITEMS', 'raycasterDirection', 'refreshHotbar', 'playSound', 'toast', `${bowSection}; return { startBowCharge, releaseBow };`)(
@@ -1218,7 +1240,7 @@ assert.equal(bowRuntime.releaseBow(), false, 'the bow cannot fire again without 
 const shieldSection = source.slice(source.indexOf('function activeShieldStack'), source.indexOf('function killPlayer'));
 const shieldState = {
   mode: 'survival', survival: { dead: false }, shieldBlocking: true, saveDirty: false,
-  inventory: { slots: [{ id: 'shield', durability: 336 }], selected: 0, offhand: null, armorDefense: () => 0, damageArmor() {} },
+  inventory: { slots: [{ id: 'shield', durability: 336 }], selected: 0, offhand: null, armorDefense: () => 0, protectionLevel: () => 0, damageArmor() {}, damageStack: damageTestStack },
 };
 const shieldCamera = { getWorldDirection(direction) { direction.set(0, 0, -1); } };
 const shieldRuntime = new Function('state', 'player', 'camera', 'raycasterDirection', 'damageSurvival', 'spawnParticles', 'playSound', 'toast', 'refreshHotbar', 'killPlayer', `${shieldSection}; return hurtPlayer;`)(
@@ -1230,6 +1252,14 @@ assert.equal(shieldRuntime(4, '近战攻击', new THREE.Vector3(0, 0, -2)).appli
 assert.equal(shieldState.inventory.slots[0].durability, 335, 'blocking consumes shield durability');
 assert.equal(shieldRuntime(4, '背后攻击', new THREE.Vector3(0, 0, 2)).applied, 4, 'attacks from behind still damage the player');
 assert.match(source, /onAttack: \(damage, source\) => hurtPlayer\(damage, MONSTER\.name, source\)/, 'monster attacks pass a text reason and vector source into shield damage handling');
+const armorDamageState = { mode: 'survival', survival: { health: 20, dead: false }, shieldBlocking: false, saveDirty: false, inventory: { armorDefense: () => 6, protectionLevel: () => 0, damageArmor() { this.worn = true; } } };
+const armorDamageRuntime = new Function('state', 'player', 'camera', 'raycasterDirection', 'damageSurvival', 'spawnParticles', 'playSound', 'toast', 'killPlayer', `${shieldSection}; return hurtPlayer;`)(
+  armorDamageState, { position: new THREE.Vector3() }, { getWorldDirection() {} }, new THREE.Vector3(),
+  (survival, amount) => { survival.health -= amount; return { applied: amount, died: false }; },
+  () => {}, () => {}, () => {}, () => {},
+);
+assert.equal(armorDamageRuntime(3, '腐尸攻击').applied, 2, 'iron chest armor reduces melee damage proportionally instead of negating it');
+assert.equal(armorDamageState.inventory.worn, true, 'armor wears whenever reduced damage is applied');
 
 const deathFunctions = source.slice(source.indexOf('function findSafeStandingPoint'), source.indexOf('function returnToRespawn'));
 const deathDrops = [];
@@ -1238,7 +1268,7 @@ const deathState = {
   inventory: {
     slots: [{ id: 'bread', count: 3, durability: null }, { id: 'stone_sword', count: 1, durability: 90 }],
     offhand: null, armor: [{ id: 'iron_helmet', count: 1, durability: 100 }, null, null, null], cursor: null,
-    armorDefense: () => 2, damageArmor() {}, clearForRespawn() { this.slots.fill(null); this.armor.fill(null); this.offhand = null; this.cursor = null; },
+    armorDefense: () => 2, protectionLevel: () => 0, damageArmor() {}, clearForRespawn() { this.slots.fill(null); this.armor.fill(null); this.offhand = null; this.cursor = null; },
   },
   craftSlots: [null, null, null], mining: true, modal: null, paused: false, saveDirty: false,
 };
@@ -1332,4 +1362,4 @@ assert.equal(bucketState.inventory.slots[0].id, 'water_bucket', 'rejected pourin
 assert.match(source, /if \(state\.world\?\.updateSaplings\(delta\)\) state\.saveDirty = true;/, 'active frames advance and persist sapling growth');
 assert.match(source, /state\.world\.updateSaplings\(skippedSeconds\);/, 'sleep advances sapling growth by the skipped duration');
 
-console.log('Main integration tests passed: saves, interactions, commissions, creative tools, dragging, furnaces, crop and sugarcane conservation, shield input, camera filtering, survival, armor, combat, death drops/respawn, two-voxel doors, finite bucket water, sneak edge safety and navigation toggles.');
+console.log('Main integration tests passed: saves, interactions, commissions, creative tools, dragging, furnaces, crop and sugarcane conservation, cows, shield input, proportional armor, enchant-ready durability, camera filtering, survival, combat, death drops/respawn, two-voxel doors, finite bucket water, sneak edge safety and navigation toggles.');

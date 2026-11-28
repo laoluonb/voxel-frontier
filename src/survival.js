@@ -20,7 +20,31 @@ export function createSurvivalState(saved = null) {
     dead: saved?.dead === true,
     deathReason: typeof saved?.deathReason === 'string' ? saved.deathReason.slice(0, 80) : '',
     deaths: Number.isInteger(saved?.deaths) && saved.deaths >= 0 ? saved.deaths : 0,
+    xp: Number.isFinite(saved?.xp) ? Math.max(0, Math.floor(saved.xp)) : 0,
   };
+}
+
+export function getXpForLevel(level) {
+  return 2 * Math.max(0, Math.floor(level)) ** 2;
+}
+
+export function getPlayerLevel(xp) {
+  return Math.max(0, Math.floor(Math.sqrt(Math.max(0, xp) / 2)));
+}
+
+export function addPlayerXp(survival, amount) {
+  if (survival.dead || !Number.isFinite(amount) || amount <= 0) return 0;
+  const before = getPlayerLevel(survival.xp);
+  survival.xp += Math.floor(amount);
+  return getPlayerLevel(survival.xp) - before;
+}
+
+export function spendPlayerLevels(survival, levels) {
+  const current = getPlayerLevel(survival.xp);
+  const cost = Math.max(0, Math.floor(levels));
+  if (current < cost) return false;
+  survival.xp -= getXpForLevel(current) - getXpForLevel(current - cost);
+  return true;
 }
 
 export function addExhaustion(survival, amount) {

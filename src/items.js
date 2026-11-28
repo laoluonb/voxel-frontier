@@ -26,6 +26,10 @@ Object.assign(ITEMS, {
   cooked_mutton: { id: 'cooked_mutton', name: '熟羊肉', type: 'food', hunger: 8, saturation: 12, color: '#8b563b', maxStack: 64 },
   raw_chicken: { id: 'raw_chicken', name: '生鸡肉', type: 'food', hunger: 2, saturation: 1, color: '#d8a58e', maxStack: 64 },
   cooked_chicken: { id: 'cooked_chicken', name: '熟鸡肉', type: 'food', hunger: 6, saturation: 7, color: '#a96f3f', maxStack: 64 },
+  raw_beef: { id: 'raw_beef', name: '生牛肉', type: 'food', hunger: 3, saturation: 2, color: '#b85f58', maxStack: 64 },
+  cooked_beef: { id: 'cooked_beef', name: '牛排', type: 'food', hunger: 8, saturation: 12, color: '#7f4b32', maxStack: 64 },
+  leather: { id: 'leather', name: '皮革', type: 'material', color: '#9a633d', maxStack: 64 },
+  book: { id: 'book', name: '书', type: 'material', color: '#b88b58', maxStack: 64 },
   wool: { id: 'wool', name: '羊毛', type: 'material', color: '#e6e2d5', maxStack: 64 },
   string: { id: 'string', name: '线', type: 'material', color: '#d8d6ca', maxStack: 64 },
   feather: { id: 'feather', name: '羽毛', type: 'material', color: '#e8e8df', maxStack: 64 },
@@ -76,6 +80,50 @@ Object.assign(ITEMS, {
 Object.assign(ITEMS.log, { fuel: 15 });
 Object.assign(ITEMS.planks, { fuel: 10 });
 
+export const ENCHANTMENTS = Object.freeze({
+  efficiency: { name: '效率', maxLevel: 3 },
+  unbreaking: { name: '耐久', maxLevel: 3 },
+  protection: { name: '保护', maxLevel: 3 },
+});
+
+export function normalizeEnchantments(data) {
+  const enchantments = {};
+  for (const [id, definition] of Object.entries(ENCHANTMENTS)) {
+    const level = Number(data?.[id]);
+    if (Number.isInteger(level) && level > 0) enchantments[id] = Math.min(definition.maxLevel, level);
+  }
+  return enchantments;
+}
+
+export function enchantmentField(data) {
+  const enchantments = normalizeEnchantments(data);
+  return Object.keys(enchantments).length ? { enchantments } : {};
+}
+
+export function getEnchantLevel(stack, id) {
+  return Number(stack?.enchantments?.[id]) || 0;
+}
+
+export function canEnchantStack(stack, id) {
+  if (!stack || !ITEMS[stack.id]?.durability || !ENCHANTMENTS[id]) return false;
+  if (id === 'protection') return ITEMS[stack.id].type === 'armor';
+  if (id === 'efficiency') return ['pickaxe', 'axe', 'shovel', 'hoe'].includes(ITEMS[stack.id].tool);
+  return true;
+}
+
+export function getEnchantCost(id, currentLevel) {
+  const costs = id === 'unbreaking' ? [0, 2, 4, 7] : [0, 3, 5, 8];
+  return costs[Math.max(0, Math.min(3, currentLevel))] || 0;
+}
+
+export function enchantStack(stack, id) {
+  if (!canEnchantStack(stack, id)) return false;
+  const current = getEnchantLevel(stack, id);
+  if (current >= ENCHANTMENTS[id].maxLevel) return false;
+  stack.enchantments = normalizeEnchantments({ ...stack.enchantments, [id]: current + 1 });
+  return true;
+}
+
 export const RECIPES = [
   { id: 'planks', name: '橡木木板', size: 1, shapeless: true, ingredients: [{ id: 'log', count: 1 }], result: { id: 'planks', count: 4 } },
   { id: 'birch_planks', name: '白桦木板', size: 1, shapeless: true, ingredients: [{ id: 'birch_log', count: 1 }], result: { id: 'birch_planks', count: 4 } },
@@ -102,6 +150,7 @@ export const RECIPES = [
   { id: 'mushroom_stew', name: '蘑菇汤', size: 3, shapeless: true, ingredients: [{ id: 'bowl', count: 1 }, { id: 'brown_mushroom', count: 1 }, { id: 'red_mushroom', count: 1 }], result: { id: 'mushroom_stew', count: 1 } },
   { id: 'sugar', name: '糖', size: 1, shapeless: true, ingredients: [{ id: 'sugarcane', count: 1 }], result: { id: 'sugar', count: 1 } },
   { id: 'paper', name: '纸', size: 3, pattern: ['SSS'], key: { S: 'sugar' }, result: { id: 'paper', count: 3 } },
+  { id: 'book', name: '书', size: 2, shapeless: true, ingredients: [{ id: 'paper', count: 3 }, { id: 'leather', count: 1 }], result: { id: 'book', count: 1 } },
   { id: 'cookie', name: '曲奇', size: 3, shapeless: true, ingredients: [{ id: 'wheat', count: 3 }, { id: 'sugar', count: 2 }], result: { id: 'cookie', count: 8 } },
   { id: 'map', name: '探索地图', size: 3, pattern: ['PPP', 'PCP', 'PPP'], key: { P: 'paper', C: 'charcoal' }, result: { id: 'map', count: 1 } },
   { id: 'trapdoor', name: '橡木活板门', size: 3, pattern: ['PPP', 'PPP'], key: { P: 'planks' }, result: { id: 'trapdoor', count: 2 } },
@@ -133,6 +182,8 @@ export const RECIPES = [
   { id: 'door', name: '橡木门', size: 3, pattern: ['PP', 'PP', 'PP'], key: { P: 'planks' }, result: { id: 'door', count: 1 } },
   { id: 'ladder', name: '梯子', size: 3, pattern: ['S S', 'SSS', 'S S'], key: { S: 'stick' }, result: { id: 'ladder', count: 3 } },
   { id: 'bucket', name: '空桶', size: 3, pattern: ['I I', ' I '], key: { I: 'iron_ingot' }, result: { id: 'bucket', count: 1 } },
+  { id: 'anvil', name: '铁砧', size: 3, pattern: ['III', 'ISI', 'III'], key: { I: 'iron_ingot', S: 'stone_bricks' }, result: { id: 'anvil', count: 1 } },
+  { id: 'enchanting_table', name: '附魔台', size: 3, pattern: ['SDS', 'SBS', 'SSS'], key: { S: 'stone_bricks', D: 'diamond', B: 'book' }, result: { id: 'enchanting_table', count: 1 } },
   { id: 'iron_helmet', name: '铁头盔', size: 3, pattern: ['III', 'I I'], key: { I: 'iron_ingot' }, result: { id: 'iron_helmet', count: 1 } },
   { id: 'iron_chestplate', name: '铁胸甲', size: 3, pattern: ['I I', 'III', 'III'], key: { I: 'iron_ingot' }, result: { id: 'iron_chestplate', count: 1 } },
   { id: 'iron_leggings', name: '铁护腿', size: 3, pattern: ['III', 'I I', 'I I'], key: { I: 'iron_ingot' }, result: { id: 'iron_leggings', count: 1 } },
@@ -151,6 +202,7 @@ export const SMELTING = {
   birch_log: { result: 'charcoal', time: 4 },
   raw_mutton: { result: 'cooked_mutton', time: 4 },
   raw_chicken: { result: 'cooked_chicken', time: 4 },
+  raw_beef: { result: 'cooked_beef', time: 4 },
 };
 
 export function recipeRequirements(recipe) {
@@ -239,14 +291,14 @@ export function canFitRecipe(inventory, recipe) {
   return [...recipeRequirements(recipe)].every(([id, count]) => (available.get(id) || 0) >= count);
 }
 
-export function splitItemStack(id, count, durability = null) {
+export function splitItemStack(id, count, durability = null, enchantments = null) {
   const item = ITEMS[id];
   if (!item || !Number.isFinite(count) || count <= 0) return [];
   const stacks = [];
   let remaining = Math.floor(count);
   while (remaining > 0) {
     const amount = Math.min(item.maxStack, remaining);
-    stacks.push({ id, count: amount, durability: item.type === 'tool' ? durability : null });
+    stacks.push({ id, count: amount, durability: item.type === 'tool' ? durability : null, ...enchantmentField(enchantments) });
     remaining -= amount;
   }
   return stacks;
@@ -254,7 +306,7 @@ export function splitItemStack(id, count, durability = null) {
 
 export const ITEM_DROP_MERGE_RADIUS = 1.75;
 
-export function mergeItemDrop(drops, id, count, durability, position, age = 0, excludedDrop = null, hasLineOfSight = null) {
+export function mergeItemDrop(drops, id, count, durability, position, age = 0, excludedDrop = null, hasLineOfSight = null, enchantments = null) {
   const item = ITEMS[id];
   const amount = Math.floor(count);
   if (!item || !Number.isFinite(amount) || amount <= 0) return null;
@@ -263,7 +315,7 @@ export function mergeItemDrop(drops, id, count, durability, position, age = 0, e
   let nearest = Infinity;
   for (const drop of drops) {
     if (drop === excludedDrop || drop.id !== id || drop.count + amount > item.maxStack) continue;
-    if (item.type === 'tool' && drop.durability !== durability) continue;
+    if (item.type === 'tool' && (drop.durability !== durability || JSON.stringify(normalizeEnchantments(drop.enchantments)) !== JSON.stringify(normalizeEnchantments(enchantments)))) continue;
     const point = drop.position || drop.mesh?.position || drop;
     const distance = Math.hypot(point.x - position.x, point.y - position.y, point.z - position.z);
     if (distance > ITEM_DROP_MERGE_RADIUS || distance >= nearest) continue;
@@ -294,7 +346,7 @@ export class Inventory {
     this.addItem('torch', 8);
   }
 
-  addItem(id, count = 1, durability = ITEMS[id]?.durability || null) {
+  addItem(id, count = 1, durability = ITEMS[id]?.durability || null, enchantments = null) {
     const item = ITEMS[id];
     if (!item) return count;
     let remaining = count;
@@ -308,7 +360,7 @@ export class Inventory {
     for (let index = 0; index < this.slots.length && remaining; index++) {
       if (this.slots[index]) continue;
       const transfer = Math.min(item.maxStack, remaining);
-      this.slots[index] = { id, count: transfer, durability: item.type === 'tool' ? durability : null };
+      this.slots[index] = { id, count: transfer, durability: item.type === 'tool' ? durability : null, ...enchantmentField(enchantments) };
       remaining -= transfer;
     }
     return remaining;
@@ -349,12 +401,26 @@ export class Inventory {
     return this.armor.reduce((total, stack) => total + (stack ? ITEMS[stack.id]?.armor || 0 : 0), 0);
   }
 
+  protectionLevel() {
+    return this.armor.reduce((level, stack) => Math.max(level, getEnchantLevel(stack, 'protection')), 0);
+  }
+
+  damageStack(stack) {
+    if (!stack || !ITEMS[stack.id]?.durability) return false;
+    const unbreaking = getEnchantLevel(stack, 'unbreaking');
+    if (unbreaking > 0 && Math.random() < 1 / (unbreaking + 1)) return false;
+    stack.durability = Math.max(0, (stack.durability ?? ITEMS[stack.id].durability) - 1);
+    if (stack.durability > 0) return false;
+    const clear = (reference) => reference === stack ? null : reference;
+    this.slots = this.slots.map(clear);
+    this.offhand = clear(this.offhand);
+    this.armor = this.armor.map(clear);
+    this.cursor = clear(this.cursor);
+    return true;
+  }
+
   damageArmor() {
-    this.armor.forEach((stack, index) => {
-      if (!stack || !ITEMS[stack.id]?.durability) return;
-      stack.durability = Math.max(0, (stack.durability ?? ITEMS[stack.id].durability) - 1);
-      if (stack.durability === 0) this.armor[index] = null;
-    });
+    for (const stack of [...this.armor]) this.damageStack(stack);
   }
 
   consumeSelected() {
@@ -434,16 +500,16 @@ export class Inventory {
     this.slots = Array.from({ length: 36 }, (_, index) => {
       const stack = data.slots[index];
       if (!stack || !ITEMS[stack.id] || !Number.isFinite(stack.count) || stack.count <= 0) return null;
-      return { id: stack.id, count: Math.min(stack.count, ITEMS[stack.id].maxStack), durability: stack.durability ?? ITEMS[stack.id].durability ?? null };
+      return { id: stack.id, count: Math.min(stack.count, ITEMS[stack.id].maxStack), durability: stack.durability ?? ITEMS[stack.id].durability ?? null, ...enchantmentField(stack.enchantments) };
     });
     const offhand = data.offhand;
     this.offhand = offhand && ITEMS[offhand.id] && Number.isFinite(offhand.count) && offhand.count > 0
-      ? { id: offhand.id, count: Math.min(offhand.count, ITEMS[offhand.id].maxStack), durability: offhand.durability ?? ITEMS[offhand.id].durability ?? null }
+      ? { id: offhand.id, count: Math.min(offhand.count, ITEMS[offhand.id].maxStack), durability: offhand.durability ?? ITEMS[offhand.id].durability ?? null, ...enchantmentField(offhand.enchantments) }
       : null;
     this.armor = Array.from({ length: 4 }, (_, slot) => {
       const stack = Array.isArray(data.armor) ? data.armor[slot] : null;
       if (!stack || ITEMS[stack.id]?.type !== 'armor' || ITEMS[stack.id].armorSlot !== slot || !Number.isFinite(stack.count) || stack.count !== 1) return null;
-      return { id: stack.id, count: 1, durability: clampNumber(stack.durability, ITEMS[stack.id].durability) };
+      return { id: stack.id, count: 1, durability: clampNumber(stack.durability, ITEMS[stack.id].durability), ...enchantmentField(stack.enchantments) };
     });
     this.selected = Math.max(0, Math.min(8, data.selected || 0));
     this.cursor = null;
