@@ -14,6 +14,7 @@ import { createFishingState, castFishing, updateFishing, reelFishing } from './f
 import { VILLAGE_QUEST, REBUILD_QUEST_ID, TOWER_QUEST_ID, SUPPLY_QUEST_ID, QUEST_DEFINITIONS, REBUILD_OPTIONS, getActiveQuest, getTrackedQuest, getTrackedQuestObjective, setTrackedQuest, getVillageMineEntrance, getVillageQuestVillage, getVillageQuestStatus, getVillageQuestObjective, acceptVillageQuest, acceptTowerQuest, collectMinerLog, completeTowerQuest, completeVillageQuest, advanceVillageQuest, useExistingIronIngot, chooseVillageRebuild, acceptSupplyQuest, repairSupplySegment, loadSupplyCart, finishSupplyDelivery, completeSupplyQuest, addQuestLog } from './quest.js';
 import { loadWorldLibrary, getWorldSave, saveWorld, createWorldSlot, deleteWorldSlot, setLastPlayedWorld, WorldSaveConflictError, WorldSaveDeletedError } from './saves.js';
 import { createExplorationState, restoreExplorationState, recordExploredChunk, discoverNearbyRuins, buildMapView, getRuinSite } from './exploration.js';
+import { loadSharedInventory, saveSharedInventory } from './shared-inventory.js';
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
@@ -519,6 +520,7 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
   state.day = save ? Math.max(1, Number(save.day) || 1) : 1;
   state.world = new VoxelWorld(scene, state.seedNumber, state.day);
   state.inventory = new Inventory();
+  state.inventory.fromJSON(loadSharedInventory(localStorage));
   state.furnaces.clear();
   state.activeFurnace = null;
   state.activeFurnaceKey = null;
@@ -548,7 +550,6 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
 
   if (save) {
     state.world.loadData(save.world);
-    state.inventory.fromJSON(save.inventory || {});
     state.craftSize = save.craftSize === 3 || (!save.craftSize && Array.isArray(save.craftSlots) && save.craftSlots.slice(4).some(Boolean)) ? 3 : 2;
     state.craftSlots = Array.from({ length: 9 }, (_, index) => sanitizeStack(save.craftSlots?.[index]));
     state.inventory.cursor = sanitizeStack(save.cursor);
@@ -585,6 +586,21 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
     player.pitch = -0.12;
   }
   state.world.updateChunks(player.position, true);
+  if (!state.world.canPlayerFit(player.position.x, player.position.y, player.position.z)) {
+    let safe = null;
+    for (let radius = 0; radius <= 8 && !safe; radius++) {
+      for (let dz = -radius; dz <= radius && !safe; dz++) for (let dx = -radius; dx <= radius; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== radius) continue;
+        for (let dy = 3; dy >= -6; dy--) {
+          const candidate = player.position.clone().add(new THREE.Vector3(dx, dy, dz));
+          if (state.world.canPlayerFit(candidate.x, candidate.y, candidate.z) && hasFootSupport(candidate)) { safe = candidate; break; }
+        }
+      }
+    }
+    if (safe) player.position.copy(safe);
+    else player.position.copy(state.world.getSpawn());
+    state.world.updateChunks(player.position, true);
+  }
   const startChunkX = Math.floor(player.position.x / CHUNK_SIZE);
   const startChunkZ = Math.floor(player.position.z / CHUNK_SIZE);
   if (recordExploredChunk(state.exploration, startChunkX, startChunkZ)) state.saveDirty = true;
@@ -816,8 +832,11 @@ async function retrySaveAndExit() {
   if (state.savePending) return;
   setSaveFailureBusy(true);
   await state.saveQueue;
-  if (await saveLocal(true)) finishBackToMenu();
-  else if (state.lastSaveError) showSaveFailure();
+  if (await saveLocal(true)) {
+    if (window.parent !== window) window.parent.postMessage({ type: 'survival-return' }, '*');
+    else finishBackToMenu();
+  } else if (state.lastSaveError) showSaveFailure();
+  else if (state.saveConflictNotified) showSaveConflict(false);
   setSaveFailureBusy(false);
 }
 
@@ -4294,6 +4313,7 @@ function saveLocal(silent = false) {
   state.saveQueue = state.saveQueue.then(async () => {
     try {
       const save = serializeSave();
+      saveSharedInventory(state.inventory.toJSON(), localStorage);
       if (state.activeWorldId) await saveWorld(localStorage, state.activeWorldId, save);
       else state.activeWorldId = await createWorldSlot(localStorage, save);
       state.saveRevision = save.revision;
@@ -4328,6 +4348,19 @@ function saveLocal(silent = false) {
     }
   });
   return state.saveQueue;
+}
+
+async function returnToCity() {
+  if (!state.gameStarted || state.worldSwitchPending) return;
+  while (state.savePending) await state.saveQueue;
+  const saved = await saveLocal(true);
+  if (!saved) {
+    if (state.saveConflictNotified && !state.lastSaveError) showSaveConflict(false);
+    else showSaveFailure();
+    return;
+  }
+  if (window.parent !== window) window.parent.postMessage({ type: 'survival-return' }, '*');
+  else backToMenu();
 }
 
 function exportSave() {
@@ -4688,6 +4721,8 @@ function bindEvents() {
     });
   }
   $('#pause-save-btn').addEventListener('click', () => saveLocal(false));
+  $('#return-city-btn').addEventListener('click', returnToCity);
+  $('#return-city-hud').addEventListener('click', returnToCity);
   $('#pause-export-btn').addEventListener('click', exportWhileSaving);
   $('#temporary-export-btn').addEventListener('click', async () => {
     setTemporaryExitBusy(true);
@@ -5081,3 +5116,16 @@ function initialize() {
 }
 
 initialize();
+const hubEntry = new URLSearchParams(location.search).get('entry');
+if (hubEntry === 'new' || hubEntry === 'resume') {
+  setTimeout(() => {
+    if (hubEntry === 'new') {
+      createWorld(randomSeed(), 'survival', null, false);
+      enterWorld();
+    } else {
+      const library = loadWorldLibrary(localStorage);
+      if (library.lastPlayedId) loadWorldById(library.lastPlayedId);
+      else { createWorld(randomSeed(), 'survival', null, false); enterWorld(); }
+    }
+  }, 180);
+}

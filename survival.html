@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#111a18" />
+    <meta name="description" content="方境 Voxel Frontier — 一个由 Three.js 驱动的网页体素沙盒世界。" />
+    <title>方境 · 生存世界</title>
+    <script>
+      if (!new URLSearchParams(location.search).has('entry')) location.replace('./');
+    </script>
+  </head>
+  <body>
+    <div id="game-canvas" aria-label="Three.js 体素游戏画面"></div>
+    <div id="vignette"></div>
+
+    <div id="loading-screen" class="loading-screen">
+      <div class="loading-cube"><span></span><span></span><span></span></div>
+      <p id="loading-text">正在生成方境世界</p>
+      <div class="loading-track"><span id="loading-progress"></span></div>
+    </div>
+
+    <section id="start-screen" class="screen start-screen hidden">
+      <div class="start-topbar">
+        <div class="brand-lockup">
+          <div class="brand-cube" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div><strong>方境</strong><span>VOXEL FRONTIER</span></div>
+        </div>
+        <div class="build-tag"><span></span> THREE.JS · WEB EDITION</div>
+      </div>
+
+      <div class="start-content">
+        <div class="eyebrow"><span></span> 每一块，都由你定义</div>
+        <h1>把想象，<br /><em>堆成世界。</em></h1>
+        <p class="start-description">穿越山川、村庄与深层洞穴，采集资源、合成工具，在昼夜交替之间建造属于你的像素家园。</p>
+
+        <div class="world-config">
+          <label for="seed-input">世界种子</label>
+          <div class="seed-field">
+            <span id="seed-prefix">#</span>
+            <input id="seed-input" maxlength="24" autocomplete="off" spellcheck="false" />
+            <button id="random-seed-btn" title="随机种子" aria-label="随机种子">
+              <svg viewBox="0 0 24 24"><path d="M20 7h-5V2M4 17h5v5M19 12a7 7 0 0 0-12-5L4 10m0-5v5h5M5 12a7 7 0 0 0 12 5l3-3m0 5v-5h-5"/></svg>
+            </button>
+          </div>
+          <div class="mode-switch" role="group" aria-label="游戏模式">
+            <button class="active" data-mode="survival"><strong>生存模式</strong><span>采集 · 合成 · 建造</span></button>
+            <button data-mode="creative"><strong>创造模式</strong><span>无限资源 · 自由飞行</span></button>
+          </div>
+        </div>
+
+        <button id="new-world-btn" class="primary-button">
+          <span>进入新世界</span>
+          <svg viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+        </button>
+        <div class="world-library">
+          <div class="section-label"><span>本地世界</span><small id="world-count">0 个世界</small></div>
+          <div id="world-list" class="world-list"></div>
+        </div>
+
+        <div class="start-meta">
+          <span><i></i> 无限流式地形</span>
+          <span><i></i> 村庄 · 深层洞穴</span>
+          <span><i></i> 本地自动存档</span>
+        </div>
+      </div>
+
+      <aside class="start-guide">
+        <div class="guide-heading"><span>探索指南</span><b>01 — 05</b></div>
+        <div class="guide-row"><kbd>W A S D</kbd><span>移动</span></div>
+        <div class="guide-row"><kbd>鼠标</kbd><span>环顾世界</span></div>
+        <div class="guide-row"><kbd>左 / 右键</kbd><span>攻击·蓄力 / 建造·格挡</span></div>
+        <div class="guide-row"><kbd>E</kbd><span>背包与合成</span></div>
+        <div class="guide-row"><kbd>空格</kbd><span>跳跃 / 上升</span></div>
+        <p class="guide-tip">提示：生存新档可不接委托，打草和收麦获得种子，喂羊喂鸡、制作箭与熟食；潜行可防坠，盖带门的房子过夜，再下矿用铁剑应对白天洞穴怪物。</p>
+      </aside>
+
+      <footer class="start-footer">
+        <span>一个世界，无限可能。</span>
+        <div><button id="start-import-btn">导入世界</button><button id="start-help-btn">操作说明</button></div>
+      </footer>
+    </section>
+
+    <section id="pause-screen" class="screen pause-screen hidden">
+      <div class="pause-card">
+        <div class="pause-mark"><span></span><span></span><span></span></div>
+        <p class="eyebrow">世界已暂停</p>
+        <h2>稍作停留</h2>
+        <p id="pause-world-info">种子 · —</p>
+        <button id="resume-btn" class="primary-button"><span>继续探索</span><svg viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
+        <div class="pause-actions">
+          <button id="pause-save-btn">保存世界</button>
+          <button id="return-city-btn">保存并回城</button>
+          <button id="pause-export-btn">导出存档</button>
+          <button id="pause-settings-btn">声音：开</button>
+          <button id="pause-respawn-btn">返回重生点</button>
+        </div>
+        <div class="pause-controls">
+          <div><kbd>WASD</kbd><span>移动</span></div><div><kbd>Space</kbd><span>跳跃</span></div>
+          <div><kbd>Shift</kbd><span>潜行 / 防坠</span></div><div><kbd>R</kbd><span>疾跑</span></div>
+          <div><kbd>E</kbd><span>背包</span></div><div><kbd>Q</kbd><span>丢弃</span></div>
+          <div><kbd>1–9</kbd><span>快捷栏</span></div><div><kbd>Esc</kbd><span>暂停</span></div>
+        </div>
+        <button id="back-menu-btn" class="text-button">返回主菜单</button>
+      </div>
+    </section>
+
+    <div id="hud" class="hidden">
+      <div class="hud-top-left">
+        <div class="hud-logo"><span></span>方境</div>
+        <div class="world-chip"><span id="hud-mode">生存</span><b id="hud-seed">—</b></div>
+      </div>
+      <div class="time-panel">
+        <div id="time-icon" class="time-icon sun-icon"></div>
+        <div><strong id="time-text">08:24</strong><span id="day-text">第 1 天 · 清晨</span></div>
+      </div>
+      <div id="survival-panel" class="survival-panel" aria-label="玩家生存状态">
+        <div class="survival-row health-row"><span>生命</span><div><i id="health-fill"></i></div><strong id="health-text">20 / 20</strong></div>
+        <div class="survival-row hunger-row"><span>饥饿</span><div><i id="hunger-fill"></i></div><strong id="hunger-text">20 / 20</strong></div>
+        <div class="survival-row oxygen-row hidden" id="oxygen-row"><span>氧气</span><div><i id="oxygen-fill"></i></div><strong id="oxygen-text">20 / 20</strong></div>
+        <div class="survival-row xp-row"><span>经验</span><div><i id="xp-fill"></i></div><strong id="xp-text">0 级</strong></div>
+      </div>
+      <div class="hud-top-right">
+        <button id="sound-btn" title="切换声音" aria-label="切换声音">♪</button>
+        <button id="quest-log-btn" title="任务日志 (J)" data-tooltip="任务日志 · J" aria-label="任务日志">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h10a2 2 0 0 1 2 2v14H8a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M9 4v16M12 9h5M12 13h5M4 8H3v12a2 2 0 0 0 2 2h1"/></svg>
+        </button>
+        <button id="map-btn" title="探索地图 (M)" data-tooltip="探索地图 · M" aria-label="探索地图">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Z"/><path d="M9 3v15M15 6v15"/></svg>
+        </button>
+        <button id="toggle-death-nav" title="开关死亡点指引" aria-label="开关死亡点指引" aria-pressed="true">亡</button>
+        <button id="toggle-bed-nav" title="开关床位指引" aria-label="开关床位指引" aria-pressed="true">床</button>
+        <button id="quick-save-btn" title="保存世界 (F5)" aria-label="保存世界">
+          <svg viewBox="0 0 24 24"><path d="M5 3h12l3 3v15H4V3h1Zm3 0v6h8V3M8 21v-8h8v8"/></svg>
+        </button>
+        <button id="return-city-hud" title="保存并返回主城" aria-label="保存并返回主城">⌂ 回城</button>
+        <button id="menu-btn" title="暂停菜单" aria-label="暂停菜单">☰</button>
+      </div>
+
+      <div id="target-info" class="target-info hidden"><strong></strong><span></span></div>
+      <div id="crosshair" class="crosshair"><i></i><i></i><i></i><i></i><b></b></div>
+      <button id="pointer-lock-retry-btn" class="hidden" title="重新锁定鼠标">重试锁定鼠标</button>
+      <div id="mine-progress" class="mine-progress hidden"><span></span></div>
+
+      <div class="hud-bottom-left">
+        <div class="coordinate-panel"><span>XYZ</span><strong id="coordinate-text">0 / 0 / 0</strong></div>
+        <div id="village-info">正在寻找村庄</div>
+        <div id="navigation-info"></div>
+        <div id="quest-info">委托：跟随村庄方向，与村民交谈</div>
+        <div id="save-indicator"><i></i><span>世界已就绪</span></div>
+      </div>
+
+      <div class="hotbar-wrap">
+        <div class="held-items">
+          <div id="offhand-hud" class="offhand-hud hidden"><span>副手</span><div></div></div>
+          <div id="held-item-name">木镐</div>
+        </div>
+        <div id="hotbar" class="hotbar"></div>
+        <div class="hotbar-hint"><span>左键挖掘</span><i></i><span>右键放置</span><i></i><span>E 背包</span></div>
+      </div>
+
+      <div id="control-hints" class="control-hints">
+        <div><kbd>WASD</kbd><span>移动</span></div>
+        <div><kbd>SPACE</kbd><span>跳跃</span></div>
+        <div><kbd>SHIFT</kbd><span>潜行</span></div>
+        <div><kbd>R</kbd><span>疾跑</span></div>
+        <div><kbd>E</kbd><span>背包</span></div>
+      </div>
+      <div id="toast-stack" class="toast-stack"></div>
+    </div>
+
+    <section id="inventory-screen" class="modal-overlay hidden">
+      <div class="inventory-panel">
+        <header class="inventory-header">
+          <div><p class="eyebrow">INVENTORY & CRAFTING</p><h2 id="inventory-title">背包</h2></div>
+          <div class="inventory-header-right"><span id="craft-context">便携合成 · 2 × 2</span><button id="close-inventory-btn" aria-label="关闭背包">×</button></div>
+        </header>
+
+        <div class="inventory-layout">
+          <div class="inventory-main">
+            <section id="crafting-section" class="crafting-section">
+              <div class="section-label"><span>合成网格</span><small>按配方摆放材料</small></div>
+              <div class="crafting-row">
+                <div id="craft-grid" class="craft-grid"></div>
+                <div class="craft-arrow">→</div>
+                <div id="craft-output" class="craft-output"></div>
+              </div>
+              <div class="craft-selected"><span id="selected-recipe-name">橡木木板</span><button id="fill-recipe-btn">自动填入配方</button></div>
+            </section>
+
+            <section id="furnace-section" class="furnace-section hidden">
+              <div class="section-label"><span>熔炉</span><small>放入矿石与燃料</small></div>
+              <div class="furnace-row">
+                <div class="furnace-column"><div id="furnace-input"></div><span>原料</span><div id="furnace-fuel"></div><span>燃料</span></div>
+                <div class="furnace-progress"><div class="flame-bar"><span id="burn-progress"></span></div><b id="cook-arrow">→</b><div class="cook-bar"><span id="cook-progress"></span></div></div>
+                <div class="furnace-column"><div id="furnace-output"></div><span>产物</span></div>
+              </div>
+            </section>
+
+            <section id="chest-section" class="chest-section hidden">
+              <div class="section-label"><span>箱子</span><small>点击拿取 · 右键分放</small></div>
+              <div id="chest-grid" class="inventory-grid chest-grid"></div>
+            </section>
+
+            <section id="hopper-section" class="hopper-section hidden">
+              <div class="section-label"><span>漏斗</span><small>Shift + 右键旋转 · 点击拿取</small></div>
+              <div id="hopper-grid" class="hopper-grid"></div>
+              <button id="hopper-output-btn" class="hopper-output-btn">出口：直下</button>
+            </section>
+
+            <div class="section-label inventory-label"><span>物品栏</span><small>点击拿取 · 右键分放</small></div>
+            <div id="inventory-grid" class="inventory-grid"></div>
+            <div class="inventory-footer">
+              <div id="armor-grid" class="armor-grid" aria-label="装备槽位"></div>
+              <div id="offhand-slot" class="offhand-slot" aria-label="副手槽位"></div>
+              <div id="cursor-item" class="cursor-item"><span>手持</span><div></div></div>
+              <button id="eat-food-btn">食用选中食物（F）</button>
+              <button id="sort-inventory-btn">整理背包</button>
+            </div>
+          </div>
+
+          <aside id="recipe-book" class="recipe-book">
+            <div class="section-label"><span>配方手册</span><small id="recipe-count">16 个配方</small></div>
+            <div id="recipe-list" class="recipe-list"></div>
+            <div id="recipe-detail" class="recipe-detail"></div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section id="trade-screen" class="modal-overlay hidden">
+      <div class="trade-panel">
+        <header class="inventory-header">
+          <div><p class="eyebrow">VILLAGER TRADING</p><h2 id="trade-title">村民交易</h2></div>
+          <div class="inventory-header-right"><span id="trade-level">新手 · 等级 1</span><button id="close-trade-btn" aria-label="关闭交易">×</button></div>
+        </header>
+        <div class="trade-layout">
+          <div class="trade-main">
+            <div id="village-quest" class="village-quest"></div>
+            <div class="section-label"><span>交易报价</span><small>材料换物品 · 每日补货</small></div>
+            <div id="trade-offers" class="trade-offers"></div>
+            <div class="section-label inventory-label"><span>你的背包</span><small id="trade-emerald-count">绿宝石 ×0</small></div>
+            <div id="trade-inventory" class="inventory-grid"></div>
+            <div class="trade-inventory-footer">
+              <div id="trade-cursor" class="cursor-item"><span>手持</span><div></div></div>
+              <button id="sort-trade-inventory-btn">整理背包</button>
+            </div>
+          </div>
+          <aside class="trade-summary">
+            <div class="trade-profession-icon" id="trade-profession-icon">农</div>
+            <p class="eyebrow">村民职业</p>
+            <h3 id="trade-profession">农民</h3>
+            <p id="trade-description"></p>
+            <div class="trade-level-block"><span>交易经验</span><strong id="trade-xp">0 / 2</strong><div><i id="trade-xp-bar"></i></div></div>
+            <div class="trade-tip"><b>交易提示</b><span>与村民交易会增加经验并解锁高级报价。每天早晨库存自动补满。</span></div>
+            <div class="trade-tip"><b>获取绿宝石</b><span>向村民出售小麦、煤炭、圆石或沙子，也可以开采深层绿宝石矿石。</span></div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section id="quest-log-screen" class="modal-overlay hidden">
+      <div class="help-card quest-log-card">
+        <button id="close-quest-log-btn" class="help-close" aria-label="关闭">×</button>
+        <p class="eyebrow">QUEST JOURNAL</p><h2>任务日志</h2>
+        <div id="quest-current-objective" class="quest-current-objective" aria-live="polite"></div>
+        <div id="quest-log-list" class="quest-log-list"></div>
+      </div>
+    </section>
+
+    <section id="map-screen" class="modal-overlay hidden">
+      <div class="help-card map-card">
+        <button id="close-map-btn" class="help-close" aria-label="关闭">×</button>
+        <p class="eyebrow">CARTOGRAPHY</p><h2>探索地图</h2>
+        <div id="map-quest-summary" class="map-summary"></div>
+        <div id="map-target-summary" class="map-summary"></div>
+        <div id="map-grid" class="map-grid"></div>
+        <div id="map-summary" class="map-summary"></div>
+        <p class="help-note">地图只记录走过的区块；「?」是附近遗迹线索，「遗」表示已经发现。手持地图右键或按 M 打开。</p>
+      </div>
+    </section>
+
+    <section id="enchant-screen" class="modal-overlay hidden">
+      <div class="help-card enchant-card">
+        <button id="close-enchant-btn" class="help-close" aria-label="关闭">×</button>
+        <p class="eyebrow">ENCHANTING</p><h2>附魔台</h2>
+        <div id="enchant-item" class="enchant-item"></div>
+        <div id="enchant-options" class="enchant-options"></div>
+        <p class="help-note">挖矿与击杀怪物获得玩家经验。效率提升挖掘速度，耐久降低工具损耗，保护额外减少护甲受到的伤害。</p>
+      </div>
+    </section>
+
+    <section id="anvil-screen" class="modal-overlay hidden">
+      <div class="help-card anvil-book-card">
+        <button id="close-anvil-btn" class="help-close" aria-label="关闭">×</button>
+        <p class="eyebrow">ANVIL ENCHANTING</p><h2>选择附魔目标</h2>
+        <div id="anvil-book" class="anvil-book"></div>
+        <div id="anvil-targets" class="anvil-targets"></div>
+        <div id="anvil-preview" class="anvil-preview"></div>
+        <div class="anvil-actions"><button id="cancel-anvil-enchant-btn">取消</button><button id="confirm-anvil-enchant-btn" class="primary-button" disabled>确认附魔</button></div>
+        <p class="help-note">打开、切换目标和取消都不会消耗附魔书或经验。确认时只修改选中的装备，并保留耐久与其他附魔。</p>
+      </div>
+    </section>
+
+    <section id="death-screen" class="screen death-screen hidden" aria-live="assertive">
+      <div class="death-card">
+        <p class="eyebrow">SURVIVAL</p>
+        <h2>你倒下了</h2>
+        <p id="death-reason">你倒在了荒野中</p>
+        <span id="death-respawn-info">物品已掉落在死亡地点</span>
+        <button id="respawn-btn" class="primary-button"><span>重生</span><svg viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
+        <button id="death-menu-btn" class="text-button">保存并返回主菜单</button>
+      </div>
+    </section>
+
+    <section id="help-screen" class="modal-overlay hidden">
+      <div class="help-card">
+        <button id="close-help-btn" class="help-close" aria-label="关闭">×</button>
+        <p class="eyebrow">FIELD MANUAL</p><h2>探索者操作手册</h2>
+        <div class="help-grid">
+          <div><kbd>W A S D</kbd><strong>移动</strong><span>R 疾跑，Shift 潜行</span></div>
+          <div><kbd>鼠标</kbd><strong>环顾</strong><span>移动鼠标调整视角</span></div>
+          <div><kbd>左键</kbd><strong>挖掘 / 攻击</strong><span>持弓按住蓄力、松开射箭</span></div>
+          <div><kbd>右键</kbd><strong>建造 / 交互</strong><span>放置、交易；主手盾牌按住格挡</span></div>
+          <div><kbd>E</kbd><strong>背包</strong><span>合成工具、武器与食材</span></div>
+          <div><kbd>F / 右键</kbd><strong>进食</strong><span>食用选中的食物；F 也可在背包使用</span></div>
+          <div><kbd>J</kbd><strong>任务日志</strong><span>查看当前章节目标、进行中与已完成任务</span></div>
+          <div><kbd>M</kbd><strong>探索地图</strong><span>记录走过的区块与遗迹线索</span></div>
+          <div><kbd>1–9 / 滚轮</kbd><strong>切换物品</strong><span>选择快捷栏中的物品</span></div>
+          <div><kbd>空格</kbd><strong>跳跃</strong><span>创造模式下上升，Shift 下降</span></div>
+          <div><kbd>Q</kbd><strong>丢弃</strong><span>丢出当前手持的一个物品</span></div>
+          <div><kbd>F5</kbd><strong>保存</strong><span>世界每 45 秒自动保存</span></div>
+        </div>
+        <p class="help-note">生存模式会消耗饥饿与氧气：三个小麦可合成面包，按 F 或右键食用；吃饱且生命未满时会持续回血。摔落过深、溺水、饥饿和怪物都会造成伤害。死亡后全部物品掉落在原地，点击重生会回到有效床边或安全出生点，随后可返回死亡地点拾取。手持武器左键攻击怪物，铁盔甲可在背包装备槽点击穿戴。石头需要木镐，铁矿石需要石镐，钻石矿石需要铁镐。工具耐久耗尽后会损坏。手持锄头右键泥土或草方块可开垦耕地，再手持小麦种子或马铃薯右键耕地补种；耕地四格内有水时灌溉生效，作物全速生长，未灌溉时生长速度为四分之一。小麦幼苗约 2 分钟后成熟，幼苗被破坏会返还种子；村庄的第二块农田会生成马铃薯，可作为新档第一份种薯；手持马铃薯瞄准空耕地右键会优先播种，不会被吃掉。马铃薯成熟后掉落 1–3 个，可在熔炉烤成烤马铃薯。骸骨弓手会掉落骨头；1 块骨头可合成 3 份骨粉，手持骨粉右键未成熟的小麦或马铃薯可立即催熟，成熟作物不会浪费骨粉。破坏草方块有 30% 概率掉小麦种子，成熟小麦有 45% 概率额外掉一颗种子，便于扩大种植。橡木门占上下两格，右键任意一半同步开关，墙体和关闭的门能阻挡怪物；火把会抑制附近刷怪，梯子可攀爬。潜行时不会主动走下平台边缘。栅栏、栅栏门、楼梯和半砖均有对应碰撞与准星范围，栅栏门右键开关。铁锭可合成空桶，瞄准水源装水、瞄准空气倒水；倒出的水会向下和向水平方向有限扩散，不会无限蔓延。破坏树叶可获得橡树树苗，种在泥土或草方块上约 3 分钟长成橡树，睡觉会同时快进作物与树苗生长。白天在野外可能遇到绵羊、鸡和牛。手持小麦右键喂羊或牛，两只成年羊或牛会繁殖后代；手持剪刀右键剪羊毛，约 3 分钟后重新长出。手持小麦种子右键喂鸡，两只成年鸡会繁殖小鸡；鸡掉落生鸡肉和 1–2 根羽毛，牛掉落生牛肉与 1–2 块皮革，生鸡肉和生牛肉都可熔成熟食。3 张纸和 1 块皮革可合成书。动物离开加载区后会暂停活动，不会因走远而消失，位置、成长与繁殖状态随存档保存。生羊肉可熔成熟羊肉，棕色与红色蘑菇加碗可制作蘑菇汤，吃后返还碗；甘蔗约 90 秒长高一格，保留基部收获后会重新生长，也可加工成糖和纸并出售给图书管理员。黑暗洞穴在白天也会刷怪，铁剑造成 8 点伤害；手持弓按住左键蓄力、松开射箭，命中方块或超出射程的箭会掉落回收，箭只需木棍、燧石和羽毛制作。主手手持盾牌按住右键可格挡正面攻击并损耗耐久，副手盾牌不会抢占放置、开箱和交易。倒出的水在源头被移除后会逐渐退去。5 块木板可合成木船，瞄准水面右键放下，再右键登船；WASD 驾驶、Shift 或右键下船，左键可收回木船。3 根木棍和 2 根线可合成鱼竿，面向水面右键抛竿，浮漂咬钩后左键收线获得生鱼，生鱼可在熔炉烧成烤鱼。原木可在熔炉烧成木炭，木炭与木棍同样能制作火把；白桦原木可合成白桦木板并烧成木炭，白桦树叶会掉白桦树苗，可种回白桦树。8 张纸和 1 个木炭可合成探索地图。白桦林中有荒废瞭望塔遗迹，地图只标记真实存在且不会被村庄覆盖的塔，塔内箱子藏有遗迹长剑、绿宝石和钻石，每座塔的奖励只会发放一次。钻石可合成钻石剑与全套钻石护甲；8 个铁锭和 1 块石砖可自行合成铁砧，铁砧除改造石工具外，还可消耗对应材料恢复手持工具或已装备护甲 25% 耐久；图书管理员会出售附魔书，手持附魔书使用铁砧会打开目标选择面板，可预览结果与等级消耗，确认后只修改选定装备并保留耐久和其他附魔。5 块铁锭和 1 个箱子可合成漏斗；标准自动烧炼链路为「原料箱 → 输入漏斗 → 熔炉 → 下方输出漏斗 → 成品箱」，输入漏斗放在熔炉上方，输出漏斗放在熔炉下方，燃料仍需手动添加，按住 Shift 右键可旋转漏斗。6 块铁锭和 1 根木棍可合成 6 格铁轨，5 块铁锭可合成矿车；铁轨放在固体方块上，手持矿车右键铁轨放置，右键矿车装货/发车或卸货，左键回收空矿车。第三章「矿脉与补给线」中可修复旧矿脉断轨，用任务矿车把补给运回原村。挖矿和击杀怪物会获得玩家经验；8 块石砖、1 本书和 1 颗钻石可合成附魔台，手持工具右键附魔台可追加效率、耐久或保护附魔。陷阱门右键开关，石砖系列楼梯与半砖可用于地下建造。HUD 的「亡」「床」按钮可分别开关死亡点和床位指引。创造模式物品菜单提供工具与农作物分类。若浏览器未锁定鼠标，可使用方向键环顾，点击仍可挖掘和建造。箱子可以保存物品；右键简易床会设置重生点，也可在暂停菜单返回重生点。</p>
+      </div>
+    </section>
+
+    <section id="temporary-exit-screen" class="modal-overlay hidden">
+      <div class="help-card temporary-exit-card">
+        <p class="eyebrow">临时世界</p>
+        <h2>离开前保留进度？</h2>
+        <p class="help-note">这个世界尚未写入浏览器存储，离开后无法恢复。可以先导出副本，再继续游玩或明确放弃进度。</p>
+        <div class="temporary-exit-actions">
+          <button id="temporary-export-btn" class="primary-button">导出副本</button>
+          <button id="temporary-continue-btn">继续游玩</button>
+          <button id="temporary-discard-btn" class="danger-button">放弃进度并离开</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="save-conflict-screen" class="modal-overlay hidden">
+      <div class="help-card temporary-exit-card save-conflict-card">
+        <p class="eyebrow">存档未写入</p>
+        <h2>保留这次进度？</h2>
+        <p id="save-conflict-message" class="help-note">当前进度未覆盖本地存档。可以导出副本，或放弃本次进度并退出。</p>
+        <div class="temporary-exit-actions">
+          <button id="save-conflict-export-btn" class="primary-button">导出副本</button>
+          <button id="save-conflict-continue-btn">返回暂停菜单</button>
+          <button id="save-conflict-discard-btn" class="danger-button">放弃本次进度并退出</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="save-failure-screen" class="modal-overlay hidden">
+      <div class="help-card temporary-exit-card save-conflict-card">
+        <p class="eyebrow">保存失败</p>
+        <h2>暂时无法离开世界</h2>
+        <p id="save-failure-message" class="help-note">当前进度尚未写入本地存档。可以重试、导出副本，或放弃未保存进度并退出。</p>
+        <div class="temporary-exit-actions">
+          <button id="save-failure-retry-btn" class="primary-button">重试保存</button>
+          <button id="save-failure-export-btn">导出副本</button>
+          <button id="save-failure-discard-btn" class="danger-button">放弃未保存进度并退出</button>
+        </div>
+      </div>
+    </section>
+
+    <input id="import-file" type="file" accept="application/json,.json" hidden />
+    <div id="tooltip" class="tooltip hidden"></div>
+  </body>
+  <script type="module" src="/src/main.js"></script>
+</body>
