@@ -39,6 +39,8 @@ Object.assign(ITEMS, {
   wool: { id: 'wool', name: '羊毛', type: 'material', color: '#e6e2d5', maxStack: 64 },
   string: { id: 'string', name: '线', type: 'material', color: '#d8d6ca', maxStack: 64 },
   feather: { id: 'feather', name: '羽毛', type: 'material', color: '#e8e8df', maxStack: 64 },
+  bone: { id: 'bone', name: '骨头', type: 'material', color: '#e6e1cc', maxStack: 64 },
+  bone_meal: { id: 'bone_meal', name: '骨粉', type: 'material', color: '#d8d3b8', maxStack: 64 },
   flint: { id: 'flint', name: '燧石', type: 'material', color: '#50575a', maxStack: 64 },
   arrow: { id: 'arrow', name: '箭', type: 'material', color: '#bda77d', maxStack: 64 },
   bowl: { id: 'bowl', name: '碗', type: 'material', color: '#b98955', maxStack: 16 },
@@ -167,6 +169,7 @@ export const RECIPES = [
   { id: 'diamond_sword', name: '钻石剑', size: 3, pattern: ['D', 'D', 'S'], key: { D: 'diamond', S: 'stick' }, result: { id: 'diamond_sword', count: 1 } },
   { id: 'bow', name: '弓', size: 3, pattern: [' ST', 'S T', ' ST'], key: { S: 'stick', T: 'string' }, result: { id: 'bow', count: 1 } },
   { id: 'arrow', name: '箭', size: 3, shapeless: true, ingredients: [{ id: 'stick', count: 1 }, { id: 'flint', count: 1 }, { id: 'feather', count: 1 }], result: { id: 'arrow', count: 4 } },
+  { id: 'bone_meal', name: '骨粉', size: 1, shapeless: true, ingredients: [{ id: 'bone', count: 1 }], result: { id: 'bone_meal', count: 3 } },
   { id: 'shield', name: '盾牌', size: 3, pattern: ['PIP', 'III', ' I '], key: { P: 'planks', I: 'iron_ingot' }, result: { id: 'shield', count: 1 } },
   { id: 'shears', name: '剪刀', size: 2, pattern: ['I ', ' I'], key: { I: 'iron_ingot' }, result: { id: 'shears', count: 1 } },
   { id: 'bowl', name: '碗', size: 3, pattern: ['P P', ' P '], key: { P: 'planks' }, result: { id: 'bowl', count: 1 } },
@@ -791,6 +794,147 @@ export function getItemIcon(id) {
     polygon(ctx, [[18, 24], [32, 10], [47, 24], [32, 53]], '#3dda79');
     polygon(ctx, [[18, 24], [32, 34], [32, 53]], '#159a52');
     polygon(ctx, [[32, 10], [47, 24], [32, 34]], '#a1f5bd');
+  } else if (id === 'bone') {
+    ctx.fillStyle = '#aba88f';
+    ctx.fillRect(18, 17, 8, 8);
+    ctx.fillRect(38, 39, 8, 8);
+    ctx.fillRect(23, 22, 23, 23);
+    ctx.fillStyle = '#e6e1cc';
+    ctx.fillRect(15, 14, 10, 10);
+    ctx.fillRect(39, 14, 10, 10);
+    ctx.fillRect(39, 40, 10, 10);
+    ctx.fillRect(15, 40, 10, 10);
+    ctx.fillRect(24, 23, 18, 18);
+    ctx.fillStyle = '#f7f3df';
+    ctx.fillRect(18, 16, 5, 4);
+    ctx.fillRect(26, 25, 12, 4);
+  } else if (id === 'bone_meal') {
+    ctx.fillStyle = '#7f7c64';
+    ctx.fillRect(16, 24, 32, 25);
+    ctx.fillRect(20, 17, 24, 32);
+    ctx.fillStyle = '#d8d3b8';
+    ctx.fillRect(19, 26, 26, 20);
+    ctx.fillRect(23, 20, 18, 26);
+    ctx.fillStyle = '#f1ecd2';
+    ctx.fillRect(24, 21, 5, 5);
+    ctx.fillRect(35, 27, 6, 4);
+    ctx.fillRect(22, 35, 5, 4);
+    ctx.fillStyle = '#aaa584';
+    ctx.fillRect(30, 34, 4, 4);
+    ctx.fillRect(38, 38, 3, 3);
+  } else if (id === 'sugarcane') {
+    for (const [x, y] of [[13, 8], [28, 4], [42, 10]]) {
+      ctx.fillStyle = '#416b32';
+      ctx.fillRect(x - 2, y, 9, 49 - y);
+      ctx.fillStyle = '#8fb653';
+      ctx.fillRect(x, y, 6, 49 - y);
+      ctx.fillStyle = '#c2db79';
+      ctx.fillRect(x + 1, y, 2, 49 - y);
+      ctx.fillStyle = '#5f873c';
+      for (let node = y + 9; node < 49; node += 11) ctx.fillRect(x - 1, node, 8, 2);
+      ctx.fillStyle = '#79a947';
+      ctx.fillRect(x - 5, y + 5, 5, 2);
+      ctx.fillRect(x + 6, y + 12, 5, 2);
+    }
+  } else if (id === 'potato') {
+    ctx.fillStyle = '#6f4d2f';
+    ctx.fillRect(19, 17, 27, 32);
+    ctx.fillRect(14, 23, 37, 21);
+    ctx.fillRect(23, 13, 19, 40);
+    ctx.fillStyle = '#b8945c';
+    ctx.fillRect(20, 19, 24, 27);
+    ctx.fillRect(17, 25, 31, 15);
+    ctx.fillRect(25, 16, 15, 33);
+    ctx.fillStyle = '#d0ad72';
+    ctx.fillRect(22, 21, 12, 5);
+    ctx.fillRect(18, 29, 7, 4);
+    ctx.fillStyle = '#765235';
+    ctx.fillRect(31, 28, 4, 3);
+    ctx.fillRect(24, 38, 3, 4);
+    ctx.fillRect(38, 22, 3, 2);
+  } else if (id === 'baked_potato') {
+    ctx.fillStyle = '#573a27';
+    ctx.fillRect(18, 18, 29, 31);
+    ctx.fillRect(13, 24, 38, 20);
+    ctx.fillRect(23, 13, 19, 40);
+    ctx.fillStyle = '#c98f4f';
+    ctx.fillRect(20, 20, 25, 26);
+    ctx.fillRect(17, 26, 31, 14);
+    ctx.fillRect(25, 16, 14, 34);
+    ctx.fillStyle = '#e0ae68';
+    ctx.fillRect(23, 22, 13, 6);
+    ctx.fillRect(19, 29, 8, 4);
+    ctx.fillStyle = '#7a4b2c';
+    ctx.fillRect(14, 39, 36, 4);
+    ctx.fillRect(35, 20, 5, 5);
+    ctx.fillRect(27, 31, 3, 3);
+    ctx.fillRect(23, 40, 4, 3);
+  } else if (id === 'bread') {
+    ctx.fillStyle = '#6f4728';
+    ctx.fillRect(12, 24, 40, 24);
+    ctx.fillRect(17, 18, 30, 33);
+    ctx.fillRect(23, 14, 18, 37);
+    ctx.fillStyle = '#c99349';
+    ctx.fillRect(15, 27, 34, 18);
+    ctx.fillRect(20, 21, 24, 24);
+    ctx.fillRect(26, 17, 12, 28);
+    ctx.fillStyle = '#e2b96c';
+    ctx.fillRect(21, 24, 21, 7);
+    ctx.fillRect(25, 19, 12, 5);
+    ctx.strokeStyle = '#8e5d31';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(25, 24); ctx.lineTo(29, 34);
+    ctx.moveTo(35, 22); ctx.lineTo(38, 32);
+    ctx.stroke();
+  } else if (id === 'raw_fish' || id === 'cooked_fish') {
+    const cooked = id === 'cooked_fish';
+    ctx.fillStyle = cooked ? '#6f432a' : '#416f70';
+    ctx.fillRect(12, 25, 34, 17);
+    ctx.fillRect(17, 20, 24, 27);
+    ctx.fillRect(43, 21, 7, 6);
+    ctx.fillRect(43, 40, 7, 6);
+    ctx.fillRect(50, 27, 6, 13);
+    ctx.fillStyle = cooked ? '#c08a4d' : '#8fb7b0';
+    ctx.fillRect(15, 27, 31, 12);
+    ctx.fillRect(20, 23, 20, 20);
+    ctx.fillStyle = cooked ? '#e0ae6b' : '#c3d8cf';
+    ctx.fillRect(20, 25, 19, 4);
+    ctx.fillStyle = cooked ? '#8f552f' : '#5d9291';
+    ctx.fillRect(29, 22, 5, 6);
+    ctx.fillRect(30, 39, 5, 5);
+    ctx.fillRect(15, 34, 25, 3);
+    ctx.fillStyle = '#1f3435';
+    ctx.fillRect(18, 28, 3, 3);
+    ctx.fillStyle = '#e8e1c7';
+    ctx.fillRect(18, 28, 1, 1);
+    if (cooked) {
+      ctx.fillStyle = '#70452c';
+      ctx.fillRect(25, 31, 3, 8);
+      ctx.fillRect(34, 29, 3, 9);
+    }
+  } else if (id === 'mushroom_stew') {
+    ctx.fillStyle = '#5b4432';
+    ctx.fillRect(11, 28, 42, 7);
+    ctx.fillRect(15, 35, 34, 13);
+    ctx.fillRect(20, 48, 24, 5);
+    ctx.fillStyle = '#b7b9ad';
+    ctx.fillRect(14, 30, 36, 5);
+    ctx.fillRect(18, 35, 28, 11);
+    ctx.fillRect(23, 46, 18, 4);
+    ctx.fillStyle = '#8c5e3c';
+    ctx.fillRect(18, 29, 28, 7);
+    ctx.fillStyle = '#b84f45';
+    ctx.fillRect(22, 29, 6, 4);
+    ctx.fillRect(35, 31, 6, 3);
+    ctx.fillStyle = '#d8c7a5';
+    ctx.fillRect(29, 28, 5, 4);
+    ctx.fillStyle = '#e2dfcf';
+    ctx.fillRect(17, 29, 30, 2);
+    ctx.fillStyle = '#6f4d32';
+    ctx.fillRect(39, 12, 5, 25);
+    ctx.fillStyle = '#c7a06b';
+    ctx.fillRect(40, 12, 2, 23);
   } else if (item.type === 'food') {
     if (id === 'rotten_flesh') {
       polygon(ctx, [[15, 27], [27, 13], [44, 17], [52, 34], [40, 51], [21, 48]], '#754839');

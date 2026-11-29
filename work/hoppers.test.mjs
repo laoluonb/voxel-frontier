@@ -24,6 +24,8 @@ const restored = sanitizeHopperState({
   slots: [{ id: 'diamond_pickaxe', count: 1, durability: 41, enchantments: { efficiency: 2, unbreaking: 1 } }],
 });
 assert.equal(restored.facing, 3);
+assert.equal(restored.output, 'down', 'legacy hopper saves default to the existing vertical output');
+assert.equal(sanitizeHopperState({ facing: 1, output: 'horizontal' }).output, 'horizontal');
 assert.equal(restored.cooldown, HOPPER_TRANSFER_SECONDS);
 assert.deepEqual(restored.slots[0], { id: 'diamond_pickaxe', count: 1, durability: 41, enchantments: { efficiency: 2, unbreaking: 1 } }, 'hopper saves preserve facing, durability and enchantments');
 
@@ -62,7 +64,7 @@ assert.equal(fullFurnaces.get('0,2,0').slots[2].count, 1, 'a full output chest l
 assert.ok(fullHoppers.get('0,1,0').slots.every((stack) => stack === null), 'a full destination does not duplicate or buffer the item');
 
 const unloadWorld = createWorld([[15, 1, 0, BLOCK.HOPPER], [16, 1, 0, BLOCK.CHEST]], ['0,0']);
-const unloadHoppers = new Map([['15,1,0', createHopperState(1)]]);
+const unloadHoppers = new Map([['15,1,0', createHopperState(1, 'horizontal')]]);
 unloadHoppers.get('15,1,0').slots[0] = { id: 'diamond_pickaxe', count: 1, durability: 33, enchantments: { efficiency: 1 } };
 const unloadChests = new Map([['16,1,0', Array(27).fill(null)]]);
 for (let frame = 0; frame < 8; frame++) updateHoppers(0.25, unloadWorld, unloadHoppers, new Map(), unloadChests);
@@ -71,6 +73,25 @@ unloadWorld.loaded.add('1,0');
 updateHoppers(0.25, unloadWorld, unloadHoppers, new Map(), unloadChests);
 assert.equal(unloadHoppers.get('15,1,0').slots[0], null, 'transfer resumes after the destination chunk reloads');
 assert.deepEqual(unloadChests.get('16,1,0')[0], { id: 'diamond_pickaxe', count: 1, durability: 33, enchantments: { efficiency: 1 } }, 'resumed transfer preserves durability and enchantments');
+
+const directionWorld = createWorld([[1, 1, 0, BLOCK.CHEST], [0, 1, 0, BLOCK.HOPPER], [0, 0, 0, BLOCK.CHEST]], ['0,0']);
+const directionHoppers = new Map([['0,1,0', createHopperState(1, 'down')]]);
+directionHoppers.get('0,1,0').slots[0] = { id: 'stone', count: 1, durability: null };
+const directionChests = new Map([['0,0,0', Array(27).fill(null)], ['1,1,0', Array(27).fill(null)]]);
+assert.equal(transferHopper(directionWorld, directionHoppers, new Map(), directionChests, '0,1,0'), true);
+assert.equal(directionChests.get('0,0,0')[0].id, 'stone');
+assert.equal(directionChests.get('1,1,0')[0], null, 'a down output never diverts to the horizontal container');
+directionChests.get('0,0,0').fill(null);
+directionHoppers.get('0,1,0').slots[0] = { id: 'stone', count: 1, durability: null };
+directionHoppers.get('0,1,0').output = 'horizontal';
+assert.equal(transferHopper(directionWorld, directionHoppers, new Map(), directionChests, '0,1,0'), true);
+assert.equal(directionChests.get('1,1,0')[0].id, 'stone');
+assert.equal(directionChests.get('0,0,0')[0], null, 'a horizontal output never diverts downward');
+directionChests.get('1,1,0').fill({ id: 'stone', count: 64, durability: null });
+directionHoppers.get('0,1,0').slots[0] = { id: 'stone', count: 1, durability: null };
+assert.equal(transferHopper(directionWorld, directionHoppers, new Map(), directionChests, '0,1,0'), false, 'a full specified output waits instead of changing direction');
+assert.equal(directionHoppers.get('0,1,0').slots[0].count, 1);
+assert.equal(directionChests.get('0,0,0')[0], null);
 
 const invalidWorld = createWorld([[0, 2, 0, BLOCK.CHEST], [0, 1, 0, BLOCK.HOPPER], [0, 0, 0, BLOCK.FURNACE]], ['0,0']);
 const invalidHoppers = new Map([['0,1,0', createHopperState()]]);

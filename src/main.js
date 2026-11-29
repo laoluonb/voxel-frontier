@@ -1,11 +1,11 @@
 import './style.css';
 import * as THREE from 'three';
-import { VoxelWorld, BLOCK, BLOCKS, WORLD_HEIGHT, TERRAIN_OFFSET, CHUNK_SIZE, VIEW_DISTANCE } from './world.js';
+import { VoxelWorld, BLOCK, BLOCKS, WORLD_HEIGHT, TERRAIN_OFFSET, CHUNK_SIZE, VIEW_DISTANCE, CROP_GROWTH_SECONDS } from './world.js';
 import { ITEMS, RECIPES, SMELTING, Inventory, matchRecipe, recipeRequirements, consumeRecipeItems, canFitRecipe, createFurnaceState, tickFurnace, getItemIcon, splitItemStack, mergeItemDrop, ENCHANTMENTS, canEnchantStack, getEnchantCost, enchantStack, enchantmentField, getEnchantLevel, getEnchantBookUpgrade, applyEnchantBook } from './items.js';
 import { VILLAGER_PROFESSIONS, VILLAGER_OFFERS, TRADE_LEVEL_NAMES, TRADE_LEVEL_XP, getVillagerOffers, getTradeStatus, executeVillagerTrade, getWarehouseIronPickaxeOrder, getWarehouseIronPickaxeOrderStatus, executeWarehouseIronPickaxeOrder } from './trading.js';
 import { createSurvivalState, damageSurvival, healSurvival, eatFood, fallDamage, tickSurvival, addPlayerXp, getPlayerLevel, getXpForLevel, spendPlayerLevels, MAX_HEALTH, MAX_HUNGER, MAX_OXYGEN } from './survival.js';
 import { MonsterManager, MONSTER } from './monsters.js';
-import { SheepManager, SHEEP, ChickenManager, CHICKEN, CowManager, COW } from './animals.js';
+import { SheepManager, SHEEP, ChickenManager, CHICKEN, CowManager, COW, animalCollider } from './animals.js';
 import { ArrowManager } from './projectiles.js';
 import { BoatManager } from './boats.js';
 import { createHopperState, sanitizeHopperState, updateHoppers } from './hoppers.js';
@@ -24,7 +24,7 @@ const smoothstep = (min, max, value) => {
 };
 const CREATIVE_BLOCKS = Object.values(ITEMS).filter((item) => item.type === 'block');
 const CREATIVE_TOOLS = Object.values(ITEMS).filter((item) => item.type === 'tool');
-const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'potato', 'baked_potato', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'raw_chicken', 'cooked_chicken', 'raw_beef', 'cooked_beef', 'raw_fish', 'cooked_fish', 'leather', 'book', 'enchanted_book', 'feather', 'flint', 'string', 'charcoal', 'map', 'boat', 'wool', 'oak_sapling', 'birch_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
+const CREATIVE_CROPS = ['wheat', 'wheat_seeds', 'potato', 'baked_potato', 'bread', 'rotten_flesh', 'raw_mutton', 'cooked_mutton', 'raw_chicken', 'cooked_chicken', 'raw_beef', 'cooked_beef', 'raw_fish', 'cooked_fish', 'leather', 'book', 'enchanted_book', 'feather', 'bone', 'bone_meal', 'flint', 'string', 'charcoal', 'map', 'boat', 'wool', 'oak_sapling', 'birch_sapling', 'brown_mushroom', 'red_mushroom', 'bowl', 'mushroom_stew', 'sugarcane', 'sugar', 'paper', 'cookie'].map((id) => ITEMS[id]);
 const CREATIVE_EQUIPMENT = ['wooden_sword', 'stone_sword', 'iron_sword', 'diamond_sword', 'ruin_blade', 'bow', 'shield', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots', 'diamond_helmet', 'diamond_chestplate', 'diamond_leggings', 'diamond_boots'].map((id) => ITEMS[id]);
 const renderCreativeCards = (items) => items.map((item) => `<button class="recipe-card creative-card ${state.selectedCreativeItem === item.id ? 'active' : ''}" data-creative="${item.id}"><img src="${getItemIcon(item.id)}" alt=""><div><strong>${item.name}</strong><small>无限${item.type === 'tool' ? '工具' : '材料'}</small></div><span>+${Math.min(64, item.maxStack)}</span></button>`).join('');
 
@@ -52,6 +52,7 @@ const ui = {
   hotbar: $('#hotbar'),
   inventoryGrid: $('#inventory-grid'),
   hopperGrid: $('#hopper-grid'),
+  hopperOutputBtn: $('#hopper-output-btn'),
   craftGrid: $('#craft-grid'),
   craftOutput: $('#craft-output'),
   recipeList: $('#recipe-list'),
@@ -129,6 +130,7 @@ const state = {
   worldSwitchPending: false,
   worldSession: 0,
   pointerLockFailed: false,
+  lastPointerLockNoticeAt: -Infinity,
   ironPickupNoticeAt: -Infinity,
   dragSource: null,
   dragSnapshot: null,
@@ -568,6 +570,7 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
   chickenManager.restore(save?.chickens);
   cowManager.restore(save?.cows);
   boatManager.restore(save?.boats);
+  rescueStuckAnimals();
   if (state.world.ensureVillageMineOre()) state.saveDirty = true;
   state.world.restoreVillageConstructionPreview();
   if (Array.isArray(save?.drops)) {
@@ -641,6 +644,13 @@ function setPointerLockFailed(failed) {
   ui.pointerLockRetry.classList.toggle('hidden', !failed || !state.gameStarted || state.paused || Boolean(state.modal));
 }
 
+function notifyPointerLockFailure() {
+  const now = performance.now();
+  if (now - state.lastPointerLockNoticeAt < 1200) return;
+  state.lastPointerLockNoticeAt = now;
+  toast('浏览器未锁定鼠标，可点击“重试锁定鼠标”；方向键与鼠标挖放仍可使用', 'error');
+}
+
 function requestPointerLock(retry = false) {
   if (!state.gameStarted || state.paused || state.modal || (state.pointerLockFailed && !retry)) return;
   setPointerLockFailed(false);
@@ -648,11 +658,11 @@ function requestPointerLock(retry = false) {
     const result = renderer.domElement.requestPointerLock();
     if (result?.catch) result.catch(() => {
       setPointerLockFailed(true);
-      toast('鼠标锁定失败，可点击“重试锁定鼠标”；方向键与鼠标挖放仍可使用', 'error');
+      notifyPointerLockFailure();
     });
   } catch {
     setPointerLockFailed(true);
-    toast('鼠标锁定失败，可点击“重试锁定鼠标”；方向键与鼠标挖放仍可使用', 'error');
+    notifyPointerLockFailure();
   }
 }
 
@@ -1067,6 +1077,7 @@ function updateTarget() {
     selectionBox.visible = true;
     selectionBox.position.set(state.target.x + 0.5, state.target.y + 0.5, state.target.z + 0.5);
   } else selectionBox.visible = false;
+  updateTargetInfo();
 }
 
 function miningKey(target) {
@@ -1448,6 +1459,58 @@ function blockIntersectsPlayer(x, y, z) {
   return p.x + 0.29 > x && p.x - 0.29 < x + 1 && p.y + 1.74 > y && p.y < y + 1 && p.z + 0.29 > z && p.z - 0.29 < z + 1;
 }
 
+function placementCells(x, y, z, id, shapeState) {
+  return id === BLOCK.DOOR
+    ? [{ x, y, z, id, shapeState }, { x, y: y + 1, z, id, shapeState }]
+    : [{ x, y, z, id, shapeState }];
+}
+
+function placementOverlapsAnimal(cells) {
+  for (const manager of [sheepManager, chickenManager, cowManager]) {
+    for (const entity of manager.entities) {
+      const { radius, height } = animalCollider(entity);
+      const p = entity.position;
+      if (cells.some((cell) => state.world.blockBoxesIntersectEntity(cell.x, cell.y, cell.z, cell.id, p.x, p.y, p.z, radius, height, cell.shapeState))) return true;
+    }
+  }
+  return false;
+}
+
+function safeAnimalPosition(world, entity) {
+  const { radius, height } = animalCollider(entity);
+  const offsets = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+  for (let distance = 1; distance <= 3; distance++) {
+    for (const [dx, dz] of offsets) {
+      for (const dy of [0, -1, 1]) {
+        const x = entity.position.x + dx * distance;
+        const y = entity.position.y + dy;
+        const z = entity.position.z + dz * distance;
+        if (world.isChunkLoaded && !world.isChunkLoaded(x, z)) continue;
+        if (!world.canEntityFit(x, y, z, radius, height)) continue;
+        if (!world.blocksMovement(Math.floor(x), Math.floor(y - 0.1), Math.floor(z))) continue;
+        return new THREE.Vector3(x, y, z);
+      }
+    }
+  }
+  return null;
+}
+
+function rescueStuckAnimals() {
+  let moved = 0;
+  for (const manager of [sheepManager, chickenManager, cowManager]) {
+    for (const entity of manager.entities) {
+      const { radius, height } = animalCollider(entity);
+      if (state.world.canEntityFit(entity.position.x, entity.position.y, entity.position.z, radius, height)) continue;
+      const safe = safeAnimalPosition(state.world, entity);
+      if (!safe) continue;
+      entity.position.copy(safe);
+      entity.group.position.copy(safe);
+      moved++;
+    }
+  }
+  if (moved) state.saveDirty = true;
+}
+
 function placeBlock() {
   if (state.target?.type !== 'block') return;
   const stack = state.inventory.slots[state.inventory.selected];
@@ -1486,6 +1549,10 @@ function placeBlock() {
     }
   }
   const shapeState = { facing: ((Math.round(-player.yaw / (Math.PI / 2)) % 4) + 4) % 4, open: false };
+  if (placementOverlapsAnimal(placementCells(x, y, z, item.blockId, shapeState))) {
+    toast('动物挡住了', 'error');
+    return;
+  }
   if (item.blockId === BLOCK.DOOR) {
     const top = { x, y: y + 1, z };
     if (!state.world.inBounds(top.x, top.y, top.z) || ![BLOCK.AIR, BLOCK.WATER].includes(state.world.getBlock(top.x, top.y, top.z))) {
@@ -1601,6 +1668,26 @@ function useWheatSeeds() {
   playSound('place');
   state.saveDirty = true;
   toast('已种下小麦幼苗');
+  refreshHotbar();
+  updateTarget();
+  return true;
+}
+
+function useBoneMeal() {
+  const stack = state.inventory.slots[state.inventory.selected];
+  if (stack?.id !== 'bone_meal') return false;
+  const target = state.target;
+  if (target?.type !== 'block' || ![BLOCK.WHEAT, BLOCK.POTATO].includes(target.id)) return false;
+  const result = state.world.fertilizeCrop(target.x, target.y, target.z);
+  if (!result.ok) {
+    if (result.reason === 'mature') toast('这株作物已经成熟');
+    return true;
+  }
+  if (state.mode !== 'creative') state.inventory.consumeSelected();
+  spawnParticles(target.x, target.y, target.z, '#d8e6a0', 8);
+  playSound('pickup');
+  state.saveDirty = true;
+  toast('骨粉生效，作物已成熟');
   refreshHotbar();
   updateTarget();
   return true;
@@ -1804,6 +1891,7 @@ function interactBlock() {
   if (useHoe()) return true;
   if (usePotato()) return true;
   if (useWheatSeeds()) return true;
+  if (useBoneMeal()) return true;
   if (useBucket()) return true;
   const shiftHeld = keys.has('ShiftLeft') || keys.has('ShiftRight');
   const held = state.inventory.heldItem();
@@ -2141,6 +2229,7 @@ function dropMonsterLoot(entity) {
   if (entity.ranged) {
     spawnItemDrop('arrow', 1 + Math.floor(Math.random() * 2), entity.position.x, entity.position.y + 0.4, entity.position.z);
     spawnItemDrop('string', Math.random() < 0.5 ? 1 : 0, entity.position.x, entity.position.y + 0.4, entity.position.z);
+    spawnItemDrop('bone', 1 + Math.floor(Math.random() * 2), entity.position.x, entity.position.y + 0.4, entity.position.z);
   } else spawnItemDrop('rotten_flesh', Math.random() < 0.35 ? 2 : 1, entity.position.x, entity.position.y + 0.4, entity.position.z);
   state.saveDirty = true;
 }
@@ -2470,13 +2559,28 @@ function openChest(x, y, z, forceStorage = false) {
 function openHopper(x, y, z) {
   if (!state.gameStarted || state.paused) return;
   const key = `${x},${y},${z}`;
-  if (!state.hoppers.has(key)) state.hoppers.set(key, createHopperState(state.world.getBlockState(x, y, z).facing));
+  if (!state.hoppers.has(key)) {
+    const blockState = state.world.getBlockState(x, y, z);
+    state.hoppers.set(key, createHopperState(blockState.facing, blockState.output));
+  }
   state.activeHopperKey = key;
   state.modal = 'hopper';
   state.mining = false;
   ui.inventory.classList.remove('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
   renderInventory();
+}
+
+function toggleHopperOutput() {
+  if (state.modal !== 'hopper' || !state.activeHopperKey) return;
+  const hopper = state.hoppers.get(state.activeHopperKey);
+  if (!hopper) return;
+  hopper.output = hopper.output === 'horizontal' ? 'down' : 'horizontal';
+  const [x, y, z] = state.activeHopperKey.split(',').map(Number);
+  state.world.getBlockState(x, y, z).output = hopper.output;
+  state.world.rebuildChunksAroundBlock(x, z);
+  state.saveDirty = true;
+  renderHopper();
 }
 
 function anvilEquipmentSlots() {
@@ -3056,6 +3160,10 @@ function renderHopper() {
   const hopper = state.hoppers.get(state.activeHopperKey);
   if (!hopper) return;
   ui.hopperGrid.innerHTML = hopper.slots.map((stack, index) => slotMarkup(stack, { container: 'hopper', index, label: `漏斗 ${index + 1}` })).join('');
+  const directions = ['北', '东', '南', '西'];
+  ui.hopperOutputBtn.textContent = hopper.output === 'horizontal'
+    ? `出口：水平 · ${directions[hopper.facing]}（点击切换直下）`
+    : '出口：直下（点击切换水平）';
 }
 
 function renderFurnace() {
@@ -3103,8 +3211,8 @@ function renderRecipeBook() {
   if (state.modal === 'chest' || state.modal === 'hopper') {
     const hopperMode = state.modal === 'hopper';
     ui.recipeBook.innerHTML = `
-      <div class="section-label"><span>${hopperMode ? '漏斗自动化' : '储物提示'}</span><small>${hopperMode ? '上方取料 · 下方输出' : '27 格'}</small></div>
-      <div class="recipe-detail"><div class="recipe-detail-inner"><h3>${hopperMode ? '自动烧炼' : '世界储物'}</h3><p>${hopperMode ? '把原料箱放在漏斗上方，熔炉放在下方；熔炉上方再放漏斗，成品箱放在最下方。每 0.25 秒传输一件，燃料需要手动添加。按住 Shift 右键可旋转横向输出方向。目标满载或任一端区块卸载时暂停。' : '左键点击可整组拿取或放下，右键可拿取一半、分放一个。箱子内容会随世界一起保存。'}</p><p>${hopperMode ? '漏斗只会向熔炉输入可烧炼物，只会从熔炉取出产物，不会自动抽取燃料。' : '村庄仓库使用公共存储，所有村民交易窗口都能打开同一份储物。'}</p></div></div>`;
+      <div class="section-label"><span>${hopperMode ? '漏斗自动化' : '储物提示'}</span><small>${hopperMode ? '定向出口 · 上方取料' : '27 格'}</small></div>
+      <div class="recipe-detail"><div class="recipe-detail-inner"><h3>${hopperMode ? '自动烧炼' : '世界储物'}</h3><p>${hopperMode ? '把原料箱放在漏斗上方，熔炉放在下方；熔炉上方再放漏斗，成品箱放在最下方。每 0.25 秒传输一件，燃料需要手动添加。按住 Shift 右键旋转朝向，点击“出口”按钮切换直下或水平。' : '左键点击可整组拿取或放下，右键可拿取一半、分放一个。箱子内容会随世界一起保存。'}</p><p>${hopperMode ? '直下出口只向正下方输出，水平出口只朝当前朝向输出；出口满载时原地等待，不改道、不丢物。漏斗只会向熔炉输入可烧炼物，只取产物，不抽燃料。' : '村庄仓库使用公共存储，所有村民交易窗口都能打开同一份储物。'}</p></div></div>`;
     return;
   }
   if (state.mode === 'creative') {
@@ -3888,6 +3996,10 @@ function refreshHud() {
   const phase = state.timeOfDay < 0.2 || state.timeOfDay >= 0.82 ? '夜晚' : state.timeOfDay < 0.32 ? '清晨' : state.timeOfDay < 0.68 ? '白昼' : '黄昏';
   $('#day-text').textContent = `第 ${state.day} 天 · ${phase}`;
   $('#time-icon').className = `time-icon ${phase === '夜晚' ? 'moon-icon' : 'sun-icon'}`;
+  updateTargetInfo();
+}
+
+function updateTargetInfo() {
   const target = state.target;
   const info = $('#target-info');
   if (target && state.gameStarted && !state.modal) {
@@ -3919,6 +4031,11 @@ function refreshHud() {
       if (target.id === BLOCK.DOOR) subtitle = state.world.getDoorState(target.x, target.y, target.z).open ? '右键关门' : '右键开门';
       if (target.id === BLOCK.FENCE_GATE) subtitle = state.world.getBlockState(target.x, target.y, target.z).open ? '右键打开栅栏门' : '右键关闭栅栏门';
       if (target.id === BLOCK.TRAPDOOR) subtitle = state.world.getBlockState(target.x, target.y, target.z).open ? '右键关闭活板门' : '右键打开活板门';
+      if (target.id === BLOCK.WHEAT || target.id === BLOCK.POTATO) {
+        const mature = state.world.isCropMature(target.x, target.y, target.z);
+        const progress = Math.floor(clamp(state.world.getCropGrowth(target.x, target.y, target.z) / CROP_GROWTH_SECONDS, 0, 1) * 100);
+        subtitle = mature ? '已成熟 · 左键收获' : `生长中 · ${progress}%`;
+      }
       info.querySelector('strong').textContent = definition.name;
       info.querySelector('span').textContent = subtitle;
     }
@@ -4066,6 +4183,7 @@ function bindEvents() {
   $('#start-help-btn').addEventListener('click', () => ui.help.classList.remove('hidden'));
   $('#close-help-btn').addEventListener('click', () => ui.help.classList.add('hidden'));
   $('#close-inventory-btn').addEventListener('click', closeModal);
+  ui.hopperOutputBtn.addEventListener('click', toggleHopperOutput);
   $('#close-trade-btn').addEventListener('click', closeModal);
   $('#quest-log-btn').addEventListener('click', openQuestLog);
   $('#close-quest-log-btn').addEventListener('click', closeModal);
@@ -4198,7 +4316,7 @@ function bindEvents() {
   });
   document.addEventListener('pointerlockerror', () => {
     setPointerLockFailed(true);
-    toast('浏览器未锁定鼠标，可点击“重试锁定鼠标”；方向键与鼠标挖放仍可使用', 'error');
+    notifyPointerLockFailure();
   });
   document.addEventListener('keydown', (event) => {
     if (event.target instanceof HTMLInputElement) return;
@@ -4334,6 +4452,7 @@ function animate() {
     if (moved) {
       state.saveDirty = true;
       if (state.modal === 'hopper') renderHopper();
+      else if (state.modal === 'chest') renderInventory();
     }
   }
   if (!state.paused && !state.modal && !state.survival.dead) {

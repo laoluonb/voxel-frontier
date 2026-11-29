@@ -670,21 +670,75 @@ function createDecorationTexture(flower = false) {
     ctx.fillRect(10, 7, 5, 3);
     ctx.fillRect(20, 10, 4, 3);
   } else if (flower === 'sugarcane') {
-    ctx.fillStyle = '#6fa843';
-    ctx.fillRect(9, 5, 5, 26);
-    ctx.fillRect(18, 3, 5, 28);
-    ctx.fillStyle = '#a4cf63';
-    ctx.fillRect(9, 9, 5, 3);
-    ctx.fillRect(18, 15, 5, 3);
-    ctx.fillRect(9, 23, 5, 3);
+    ctx.fillStyle = '#527d35';
+    ctx.fillRect(8, 0, 7, 32);
+    ctx.fillRect(19, 0, 7, 32);
+    ctx.fillStyle = '#8fb653';
+    ctx.fillRect(9, 0, 4, 32);
+    ctx.fillRect(20, 0, 4, 32);
+    ctx.fillStyle = '#c2db79';
+    ctx.fillRect(9, 0, 2, 32);
+    ctx.fillRect(20, 0, 2, 32);
+    ctx.fillStyle = '#668f3e';
+    for (const x of [7, 18]) {
+      ctx.fillRect(x, 0, 9, 2);
+      ctx.fillRect(x, 15, 9, 2);
+      ctx.fillRect(x, 30, 9, 2);
+    }
+    ctx.fillStyle = '#d7e89a';
+    ctx.fillRect(8, 1, 7, 1);
+    ctx.fillRect(19, 16, 7, 1);
+    ctx.fillStyle = '#47752f';
+    ctx.fillRect(4, 4, 5, 2);
+    ctx.fillRect(2, 6, 4, 2);
+    ctx.fillRect(0, 8, 3, 2);
+    ctx.fillRect(23, 10, 5, 2);
+    ctx.fillRect(27, 12, 4, 2);
+    ctx.fillRect(30, 14, 2, 2);
+    ctx.fillStyle = '#79a947';
+    ctx.fillRect(12, 22, 5, 2);
+    ctx.fillRect(15, 24, 4, 2);
+  } else if (flower === 'potato_sprout') {
+    ctx.fillStyle = '#477a38';
+    ctx.fillRect(15, 15, 3, 16);
+    ctx.fillRect(10, 12, 6, 3);
+    ctx.fillRect(18, 9, 7, 3);
+    ctx.fillStyle = '#78ad4d';
+    ctx.fillRect(11, 11, 4, 2);
+    ctx.fillRect(19, 8, 5, 2);
+    ctx.fillRect(16, 17, 1, 12);
+  } else if (flower === 'potato_leaf') {
+    ctx.fillStyle = '#416f34';
+    ctx.fillRect(15, 9, 3, 22);
+    ctx.fillRect(7, 12, 8, 4);
+    ctx.fillRect(18, 8, 9, 4);
+    ctx.fillRect(9, 18, 7, 4);
+    ctx.fillRect(19, 16, 8, 4);
+    ctx.fillStyle = '#6fa244';
+    ctx.fillRect(8, 12, 5, 2);
+    ctx.fillRect(19, 8, 6, 2);
+    ctx.fillRect(10, 18, 5, 2);
+    ctx.fillRect(20, 16, 5, 2);
   } else if (flower === 'potato') {
-    ctx.fillStyle = '#4f7f3c';
-    ctx.fillRect(15, 7, 3, 24);
-    ctx.fillRect(8, 13, 7, 4);
-    ctx.fillRect(18, 18, 7, 4);
-    ctx.fillStyle = '#b8945c';
-    ctx.fillRect(11, 24, 5, 4);
-    ctx.fillRect(19, 26, 5, 4);
+    ctx.fillStyle = '#355f31';
+    ctx.fillRect(15, 5, 3, 26);
+    ctx.fillRect(8, 9, 7, 4);
+    ctx.fillRect(18, 6, 8, 4);
+    ctx.fillRect(5, 15, 9, 4);
+    ctx.fillRect(19, 13, 9, 4);
+    ctx.fillRect(9, 20, 8, 4);
+    ctx.fillRect(18, 19, 8, 4);
+    ctx.fillStyle = '#65983f';
+    ctx.fillRect(9, 9, 5, 2);
+    ctx.fillRect(19, 6, 5, 2);
+    ctx.fillRect(6, 15, 6, 2);
+    ctx.fillRect(20, 13, 6, 2);
+    ctx.fillRect(10, 20, 5, 2);
+    ctx.fillRect(19, 19, 5, 2);
+    ctx.fillStyle = '#8bb654';
+    ctx.fillRect(16, 7, 1, 20);
+    ctx.fillRect(12, 11, 3, 2);
+    ctx.fillRect(22, 15, 3, 2);
   } else if (flower === 'wheat') {
     ctx.fillStyle = '#b69b43';
     ctx.fillRect(14, 7, 3, 25);
@@ -710,11 +764,24 @@ function createDecorationTexture(flower = false) {
     ctx.fillRect(8, 9, 3, 3);
     ctx.fillRect(20, 9, 3, 3);
   } else {
+    ctx.fillStyle = '#3f7634';
+    ctx.fillRect(5, 25, 7, 6);
+    ctx.fillRect(12, 27, 9, 4);
+    ctx.fillRect(21, 24, 7, 7);
+    ctx.fillRect(8, 20, 4, 8);
+    ctx.fillRect(15, 18, 4, 10);
+    ctx.fillRect(22, 19, 4, 7);
     ctx.fillStyle = '#669d43';
-    ctx.fillRect(8, 9, 3, 17);
-    ctx.fillRect(20, 7, 3, 20);
-    ctx.fillRect(11, 14, 3, 12);
-    ctx.fillRect(17, 12, 3, 14);
+    ctx.fillRect(7, 17, 4, 10);
+    ctx.fillRect(11, 13, 4, 12);
+    ctx.fillRect(16, 10, 4, 15);
+    ctx.fillRect(21, 14, 4, 11);
+    ctx.fillRect(25, 18, 3, 8);
+    ctx.fillStyle = '#91b955';
+    ctx.fillRect(8, 15, 2, 7);
+    ctx.fillRect(17, 9, 2, 9);
+    ctx.fillRect(22, 13, 2, 7);
+    ctx.fillRect(26, 18, 1, 5);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -750,7 +817,8 @@ export class VoxelWorld {
     this.opaqueMaterial = new THREE.MeshStandardMaterial({ map: this.atlas, vertexColors: true, roughness: 0.94, metalness: 0, alphaTest: 0.45 });
     this.transparentMaterial = new THREE.MeshStandardMaterial({ map: this.atlas, vertexColors: true, roughness: 0.45, transparent: true, opacity: 0.82, depthWrite: false, alphaTest: 0.02, side: THREE.DoubleSide });
     this.decorationGeometry = this.createDecorationGeometry();
-    this.decorationMaterials = [false, true, 'wheat', 'seedling', 'brown_mushroom', 'red_mushroom', 'sugarcane', 'potato'].map((flower) => new THREE.MeshLambertMaterial({
+    this.caneGeometry = this.createDecorationGeometry(0.72, 1);
+    this.decorationMaterials = [false, true, 'wheat', 'seedling', 'brown_mushroom', 'red_mushroom', 'sugarcane', 'potato', 'potato_sprout', 'potato_leaf'].map((flower) => new THREE.MeshLambertMaterial({
       map: createDecorationTexture(flower),
       alphaTest: 0.5,
       side: THREE.DoubleSide,
@@ -778,9 +846,10 @@ export class VoxelWorld {
     }
     this.trapdoorGeometry = this.createBoxShapeGeometry([[0, 0.0625, 0, 1, 0.125, 1]], 10);
     this.hopperMarkerGeometry = new THREE.BoxGeometry(0.12, 0.045, 0.46);
+    this.hopperDownMarkerGeometry = new THREE.BoxGeometry(0.22, 0.045, 0.22);
     this.hopperMarkerMaterial = new THREE.MeshLambertMaterial({ color: '#20282a' });
     this.sharedGeometries = new Set([
-      this.decorationGeometry, this.doorGeometry, this.ladderGeometry, this.fenceGeometry, this.fenceGateGeometry, this.trapdoorGeometry, this.hopperMarkerGeometry,
+      this.decorationGeometry, this.caneGeometry, this.doorGeometry, this.ladderGeometry, this.fenceGeometry, this.fenceGateGeometry, this.trapdoorGeometry, this.hopperMarkerGeometry, this.hopperDownMarkerGeometry,
       ...this.slabGeometries.values(), ...this.stairsGeometries.values().flatMap((list) => list),
     ]);
     this.villagerGroup = new THREE.Group();
@@ -893,10 +962,10 @@ export class VoxelWorld {
 
   getBlockState(x, y, z, overrideState = null) {
     if (overrideState) {
-      return { facing: Number.isInteger(overrideState.facing) ? overrideState.facing & 3 : 0, open: overrideState.open === true };
+      return { facing: Number.isInteger(overrideState.facing) ? overrideState.facing & 3 : 0, open: overrideState.open === true, output: overrideState.output === 'horizontal' ? 'horizontal' : 'down' };
     }
     const key = `${x},${y},${z}`;
-    if (!this.blockStates.has(key)) this.blockStates.set(key, { facing: Math.floor(hash2(x, z, this.seed + 920) * 4), open: false });
+    if (!this.blockStates.has(key)) this.blockStates.set(key, { facing: Math.floor(hash2(x, z, this.seed + 920) * 4), open: false, output: 'down' });
     return this.blockStates.get(key);
   }
 
@@ -958,6 +1027,11 @@ export class VoxelWorld {
   shapeIntersectsEntity(x, y, z, px, py, pz, radius, height, overrideState = null) {
     const id = this.getBlock(x, y, z);
     if (!BLOCKS[id]?.shape) return false;
+    return this.blockBoxesIntersectEntity(x, y, z, id, px, py, pz, radius, height, overrideState);
+  }
+
+  blockBoxesIntersectEntity(x, y, z, id, px, py, pz, radius, height, overrideState = null) {
+    if (BLOCKS[id]?.solid === false && id !== BLOCK.DOOR) return false;
     return this.getBlockBoxes(x, y, z, id, overrideState).some((box) =>
       px + radius > box.minX && px - radius < box.maxX && py + height > box.minY && py < box.maxY && pz + radius > box.minZ && pz - radius < box.maxZ,
     );
@@ -1668,7 +1742,7 @@ export class VoxelWorld {
     this.syncDoorState(x, y, z, id);
     const stateKey = `${x},${y},${z}`;
     if ([BLOCK.FENCE_GATE, BLOCK.STAIRS, BLOCK.TRAPDOOR, BLOCK.HOPPER].includes(id) || BLOCKS[id]?.shape === 'stairs') {
-      if (options.blockState) this.blockStates.set(stateKey, { facing: (options.blockState.facing || 0) & 3, open: options.blockState.open === true });
+      if (options.blockState) this.blockStates.set(stateKey, { facing: (options.blockState.facing || 0) & 3, open: options.blockState.open === true, output: options.blockState.output === 'horizontal' ? 'horizontal' : 'down' });
       else if (!this.blockStates.has(stateKey)) this.blockStates.set(stateKey, { facing: Math.floor(hash2(x, z, this.seed + 920) * 4), open: false });
     } else this.blockStates.delete(stateKey);
     if (id === BLOCK.WATER && options.activeFluid) {
@@ -1775,6 +1849,14 @@ export class VoxelWorld {
 
   isCropMature(x, y, z) {
     return this.getCropGrowth(x, y, z) >= CROP_GROWTH_SECONDS;
+  }
+
+  fertilizeCrop(x, y, z) {
+    const id = this.getBlock(x, y, z);
+    if (id !== BLOCK.WHEAT && id !== BLOCK.POTATO) return { ok: false, reason: 'target' };
+    if (this.isCropMature(x, y, z)) return { ok: false, reason: 'mature' };
+    this.cropGrowth.set(`${x},${y},${z}`, CROP_GROWTH_SECONDS);
+    return { ok: true };
   }
 
   getCropScale(x, y, z) {
@@ -2248,10 +2330,10 @@ export class VoxelWorld {
     return null;
   }
 
-  createDecorationGeometry() {
+  createDecorationGeometry(width = 0.85, height = 0.85) {
     const plane = (rotation) => {
-      const geometry = new THREE.PlaneGeometry(0.85, 0.85);
-      geometry.translate(0, 0.425, 0);
+      const geometry = new THREE.PlaneGeometry(width, height);
+      geometry.translate(0, height / 2, 0);
       geometry.rotateY(rotation);
       return geometry;
     };
@@ -2272,7 +2354,7 @@ export class VoxelWorld {
   }
 
   buildChunkDecorations(cx, cz, group) {
-    const placements = [[], [], [], [], [], [], [], []];
+    const placements = [[], [], [], [], [], [], [], [], [], []];
     const doors = [];
     const ladders = [];
     const hoppers = [];
@@ -2302,7 +2384,7 @@ export class VoxelWorld {
             continue;
           }
           if (id === BLOCK.SUGARCANE) {
-            placements[6].push({ x, y: cropY, z, rotation: 0, scale: this.getCaneScale(x, cropY, z) });
+            placements[6].push({ x, y: cropY, z, rotation: 0, scale: 1 });
             continue;
           }
           if (id === BLOCK.BROWN_MUSHROOM || id === BLOCK.RED_MUSHROOM) {
@@ -2311,8 +2393,10 @@ export class VoxelWorld {
           }
           if ((id !== BLOCK.WHEAT && id !== BLOCK.POTATO) || this.getBlock(x, cropY - 1, z) !== BLOCK.FARMLAND) continue;
           const mature = this.isCropMature(x, cropY, z);
-          const type = id === BLOCK.POTATO ? 7 : mature ? 2 : 3;
-          placements[type].push({ x, y: cropY, z, rotation: hash2(x, cropY, this.seed + 604) * Math.PI, scale: this.getCropScale(x, cropY, z) });
+          const growth = clamp(this.getCropGrowth(x, cropY, z) / CROP_GROWTH_SECONDS, 0, 1);
+          const type = id === BLOCK.POTATO ? growth < 0.33 ? 8 : growth < 0.72 ? 9 : 7 : mature ? 2 : 3;
+          const scale = id === BLOCK.POTATO ? 0.55 + growth * 0.55 : this.getCropScale(x, cropY, z);
+          placements[type].push({ x, y: cropY, z, rotation: hash2(x, cropY, this.seed + 604) * Math.PI, scale });
         }
         if (this.getBlock(x, y, z) !== BLOCK.GRASS || this.getBlock(x, y + 1, z)) continue;
         if (Math.hypot(x, z) < 3 || hash2(x, z, this.seed + 600) > 0.105) continue;
@@ -2325,7 +2409,7 @@ export class VoxelWorld {
     const scale = new THREE.Vector3();
     placements.forEach((list, type) => {
       if (!list.length) return;
-      const mesh = new THREE.InstancedMesh(this.decorationGeometry, this.decorationMaterials[type], list.length);
+      const mesh = new THREE.InstancedMesh(type === 6 ? this.caneGeometry : this.decorationGeometry, this.decorationMaterials[type], list.length);
       list.forEach((placement, index) => {
         quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), placement.rotation);
         scale.setScalar(placement.scale);
@@ -2357,9 +2441,11 @@ export class VoxelWorld {
       group.add(mesh);
     }
     for (const { x, y, z, state } of hoppers) {
-      const mesh = new THREE.Mesh(this.hopperMarkerGeometry, this.hopperMarkerMaterial);
-      mesh.position.set(x + 0.5, y + 1.025, z + 0.5);
-      mesh.rotation.y = state.facing * Math.PI / 2;
+      const horizontal = state.output === 'horizontal';
+      const [dx, dz] = [[0, -1], [1, 0], [0, 1], [-1, 0]][state.facing & 3];
+      const mesh = new THREE.Mesh(horizontal ? this.hopperMarkerGeometry : this.hopperDownMarkerGeometry, this.hopperMarkerMaterial);
+      mesh.position.set(x + 0.5 + (horizontal ? dx * 0.16 : 0), y + 1.025, z + 0.5 + (horizontal ? dz * 0.16 : 0));
+      mesh.rotation.y = horizontal ? state.facing * Math.PI / 2 : 0;
       group.add(mesh);
     }
     for (const { x, y, z, id, state } of shapes) {
@@ -2798,7 +2884,12 @@ export class VoxelWorld {
       version: 3,
       edits: [...this.edits].map(([key, id]) => [...key.split(',').map(Number), id]),
       doorStates: [...this.doorStates].map(([key, state]) => [...key.split(',').map(Number), state.open, state.facing]),
-      blockStates: [...this.blockStates].map(([key, state]) => [...key.split(',').map(Number), state.facing, state.open]),
+      blockStates: [...this.blockStates].map(([key, state]) => {
+        const coordinates = [...key.split(',').map(Number)];
+        return this.edits.get(key) === BLOCK.HOPPER
+          ? [...coordinates, state.facing, state.open, state.output || 'down']
+          : [...coordinates, state.facing, state.open];
+      }),
       waterFlows: [...this.activeWater].map(([key, level]) => [...key.split(',').map(Number), level]),
       cropGrowth: [...this.cropGrowth].map(([key, growth]) => [...key.split(',').map(Number), growth]),
       caneGrowth: [...this.caneGrowth].map(([key, growth]) => [...key.split(',').map(Number), growth]),
@@ -2878,12 +2969,13 @@ export class VoxelWorld {
     }
     if (Array.isArray(data.blockStates) && data.blockStates.length <= 100000) {
       for (const entry of data.blockStates) {
-        if (!Array.isArray(entry) || entry.length !== 5) continue;
-        const [x, y, z, facing, open] = entry;
+        if (!Array.isArray(entry) || ![5, 6].includes(entry.length)) continue;
+        const [x, y, z, facing, open, output] = entry;
         if (![x, y, z, facing].every(Number.isInteger) || facing < 0 || facing > 3 || typeof open !== 'boolean' || !this.inBounds(x, y, z)) continue;
+        if (output !== undefined && output !== 'down' && output !== 'horizontal') continue;
         const id = this.edits.get(`${x},${y},${z}`);
         if (id !== undefined && ![BLOCK.FENCE_GATE, BLOCK.STAIRS, BLOCK.TRAPDOOR, BLOCK.HOPPER].includes(id) && BLOCKS[id]?.shape !== 'stairs') continue;
-        this.blockStates.set(`${x},${y},${z}`, { facing, open });
+        this.blockStates.set(`${x},${y},${z}`, { facing, open, output: output || 'down' });
       }
     }
     if (Array.isArray(data.waterFlows) && data.waterFlows.length <= 100000) {

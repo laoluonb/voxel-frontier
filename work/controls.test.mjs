@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { ITEMS, enchantmentField } from '../src/items.js';
 import { BLOCK, BLOCKS } from '../src/world.js';
+import { animalCollider } from '../src/animals.js';
 
 const source = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const transferSection = source.slice(source.indexOf('function canMergeStacks'), source.indexOf('function transferArmor'));
@@ -60,8 +61,8 @@ const interactionState = {
   saveDirty: false,
 };
 const interactionKeys = new Set(['ShiftLeft']);
-const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'keys', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBucket', 'placeBlock', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'openHopper', 'openAnvilEnchant', 'sleepInBed', 'toggleDoor', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
-  interactionState, BLOCK, BLOCKS, interactionKeys, () => false, () => false, () => false, () => false,
+const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'keys', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBoneMeal', 'useBucket', 'placeBlock', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'openHopper', 'openAnvilEnchant', 'sleepInBed', 'toggleDoor', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
+  interactionState, BLOCK, BLOCKS, interactionKeys, () => false, () => false, () => false, () => false, () => false,
   () => { placements++; }, () => {}, () => {}, () => {}, () => { chestOpens++; }, () => { hopperOpens++; }, () => {}, () => {}, () => {}, () => {}, () => {}, () => {},
 );
 assert.equal(interactBlock(), true);
@@ -133,4 +134,63 @@ climb.state.jumpQueued = true;
 climb.update(1 / 60);
 assert.ok(Math.abs(climb.player.velocityY - 3.2) < 1e-9, 'climbing keeps its climb speed instead of jumping');
 assert.equal(climb.state.jumpQueued, false);
-console.log('Control tests passed: shift transfer conservation, metadata, single-jump apex, landing re-jump, swimming and climbing.');
+assert.deepEqual(animalCollider({ species: 'sheep', baby: false }), { radius: 0.38, height: 1.2 });
+assert.deepEqual(animalCollider({ species: 'cow', baby: true }), { radius: 0.42 * 0.55, height: 1.35 * 0.55 });
+assert.deepEqual(animalCollider({ species: 'chicken', baby: false }), { radius: 0.28, height: 1 });
+const rescueSection = source.slice(source.indexOf('function safeAnimalPosition'), source.indexOf('function placeBlock'));
+const rescueEntity = {
+  species: 'sheep', baby: true, health: 4, growth: 12, love: 7, sheared: true, woolRegrow: 9,
+  position: new THREE.Vector3(0.5, 60, 0.5), group: new THREE.Group(),
+};
+rescueEntity.group.position.copy(rescueEntity.position);
+const rescueState = {
+  world: {
+    canEntityFit(x) { return x > 1; },
+    blocksMovement() { return true; },
+    isChunkLoaded() { return true; },
+  },
+  saveDirty: false,
+};
+const rescueManagers = [{ entities: [rescueEntity] }, { entities: [] }, { entities: [] }];
+const rescueStuckAnimals = new Function('state', 'THREE', 'animalCollider', 'sheepManager', 'chickenManager', 'cowManager', `${rescueSection}; return rescueStuckAnimals;`)(
+  rescueState, THREE, animalCollider, ...rescueManagers,
+);
+rescueStuckAnimals();
+assert.ok(rescueEntity.position.x > 1 && rescueEntity.position.y === 60, 'a stuck old-save animal moves only to a nearby supported empty position');
+assert.equal(rescueEntity.health, 4);
+assert.equal(rescueEntity.growth, 12);
+assert.equal(rescueEntity.love, 7);
+assert.equal(rescueEntity.sheared, true);
+assert.equal(rescueEntity.woolRegrow, 9);
+assert.equal(rescueState.saveDirty, true);
+const boneMealSection = source.slice(source.indexOf('function useBoneMeal'), source.indexOf('function useBucket'));
+const boneMealState = {
+  mode: 'survival', saveDirty: false,
+  inventory: { slots: [{ id: 'bone_meal', count: 3, durability: null }], selected: 0, consumeSelected() { this.slots[this.selected].count--; if (this.slots[this.selected].count <= 0) this.slots[this.selected] = null; } },
+  target: { type: 'block', id: BLOCK.WHEAT, x: 1, y: 2, z: 3 },
+  world: { fertilizeCrop: () => ({ ok: true }) },
+};
+const boneMealToasts = [];
+const useBoneMeal = new Function('state', 'BLOCK', 'spawnParticles', 'playSound', 'toast', 'refreshHotbar', 'updateTarget', `${boneMealSection}; return useBoneMeal;`)(
+  boneMealState, BLOCK, () => {}, () => {}, (message) => boneMealToasts.push(message), () => {}, () => {},
+);
+assert.equal(useBoneMeal(), true);
+assert.equal(boneMealState.inventory.slots[0].count, 2, 'successful fertilization consumes exactly one bone meal');
+assert.equal(boneMealState.saveDirty, true);
+boneMealState.world.fertilizeCrop = () => ({ ok: false, reason: 'mature' });
+assert.equal(useBoneMeal(), true);
+assert.equal(boneMealState.inventory.slots[0].count, 2, 'already mature crops do not consume bone meal');
+boneMealState.target.id = BLOCK.STONE;
+assert.equal(useBoneMeal(), false, 'bone meal ignores non-crop targets');
+
+const lootSection = source.slice(source.indexOf('function dropMonsterLoot'), source.indexOf('function dropSheepLoot'));
+const lootDrops = [];
+const lootState = { saveDirty: false };
+const dropMonsterLoot = new Function('state', 'grantPlayerXp', 'spawnItemDrop', `${lootSection}; return dropMonsterLoot;`)(
+  lootState, () => {}, (id, count) => lootDrops.push([id, count]),
+);
+dropMonsterLoot({ ranged: true, position: { x: 1, y: 2, z: 3 } });
+const boneDrop = lootDrops.find(([id]) => id === 'bone');
+assert.ok(boneDrop && boneDrop[1] >= 1 && boneDrop[1] <= 2, 'skeleton archers drop bones');
+assert.equal(lootState.saveDirty, true);
+console.log('Control tests passed: shift transfer conservation, metadata, jump physics, animal collision/rescue, skeleton bones and success-only bone meal.');

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { createFurnaceState, tickFurnace, ITEMS, Inventory, matchRecipe, recipeRequirements, consumeRecipeItems, enchantmentField, ENCHANTMENTS, canEnchantStack, getEnchantBookUpgrade, applyEnchantBook } from '../src/items.js';
 import { createFishingState } from '../src/fishing.js';
+import { animalCollider } from '../src/animals.js';
 
 function damageTestStack(stack) {
   stack.durability--;
@@ -441,7 +442,7 @@ const anvilState = {
 };
 const anvilToasts = [];
 let anvilOpens = 0;
-const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'enchantmentField', 'ENCHANTMENTS', 'getPlayerLevel', 'spendPlayerLevels', 'getEnchantBookUpgrade', 'applyEnchantBook', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBucket', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'keys', 'openHopper', 'openAnvilEnchant', 'sleepInBed', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
+const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'enchantmentField', 'ENCHANTMENTS', 'getPlayerLevel', 'spendPlayerLevels', 'getEnchantBookUpgrade', 'applyEnchantBook', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBoneMeal', 'useBucket', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'keys', 'openHopper', 'openAnvilEnchant', 'sleepInBed', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
   anvilState,
   { ANVIL: 30 },
   { 30: { interactive: true } },
@@ -452,6 +453,7 @@ const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'enchant
   () => true,
   getEnchantBookUpgrade,
   applyEnchantBook,
+  () => false,
   () => false,
   () => false,
   () => false,
@@ -766,6 +768,7 @@ const placementBlock = { AIR: 0, WATER: 6, STONE: 3, WHEAT: 27, DOOR: 28, HOPPER
 const placementBlocks = new Map([['1,10,1', placementBlock.WHEAT]]);
 const placementMessages = [];
 const placementWrites = [];
+const placementAnimals = { entities: [] };
 let placementHotbarRefreshes = 0;
 const placementState = {
   mode: 'survival',
@@ -778,16 +781,21 @@ const placementState = {
     inBounds() { return true; },
     getBlock(x, y, z) { return placementBlocks.get(`${x},${y},${z}`) ?? placementBlock.AIR; },
     setBlock(x, y, z, id) { placementWrites.push([x, y, z, id]); placementBlocks.set(`${x},${y},${z}`, id); return true; },
+    blockBoxesIntersectEntity() { return placementAnimals.entities.length > 0; },
   },
   hoppers: new Map(),
   saveDirty: false,
 };
-const placeBlock = new Function('state', 'player', 'BLOCK', 'ITEMS', 'createHopperState', 'toast', 'spawnParticles', 'playSound', 'refreshHotbar', 'updateTarget', `${placeSection}; return placeBlock;`)(
+const placeBlock = new Function('state', 'player', 'BLOCK', 'ITEMS', 'createHopperState', 'animalCollider', 'sheepManager', 'chickenManager', 'cowManager', 'toast', 'spawnParticles', 'playSound', 'refreshHotbar', 'updateTarget', `${placeSection}; return placeBlock;`)(
   placementState,
   { position: new THREE.Vector3(100, 100, 100), yaw: 0 },
   placementBlock,
   { cobblestone: { type: 'block', blockId: 4, color: '#888888' }, door: { type: 'block', blockId: 28, color: '#9a6c3e' }, hopper: { type: 'block', blockId: BLOCK.HOPPER, color: '#5d6669' } },
-  (facing = 0) => ({ facing, slots: Array(5).fill(null), cooldown: 0 }),
+  (facing = 0) => ({ facing, output: 'down', slots: Array(5).fill(null), cooldown: 0 }),
+  animalCollider,
+  placementAnimals,
+  { entities: [] },
+  { entities: [] },
   (message, type) => placementMessages.push([message, type]),
   () => {},
   () => {},
@@ -810,7 +818,7 @@ assert.equal(placementHotbarRefreshes, 1, 'a successful placement refreshes the 
 placementBlocks.set('1,10,1', placementBlock.AIR);
 placementState.inventory.slots[0] = { id: 'hopper', count: 1, durability: null };
 placeBlock();
-assert.deepEqual(placementState.hoppers.get('1,10,1'), { facing: 0, slots: Array(5).fill(null), cooldown: 0 }, 'placing a hopper initializes its persistent five-slot state');
+assert.deepEqual(placementState.hoppers.get('1,10,1'), { facing: 0, output: 'down', slots: Array(5).fill(null), cooldown: 0 }, 'placing a hopper initializes its persistent five-slot state');
 placementWrites.length = 0;
 placementBlocks.set('1,10,1', placementBlock.WATER);
 placementState.inventory.slots[0] = { id: 'cobblestone', count: 1, durability: null };
@@ -830,6 +838,17 @@ placementWrites.length = 0;
 placementState.inventory.slots[0] = { id: 'door', count: 1, durability: null };
 placeBlock();
 assert.deepEqual(placementWrites, [], 'door placement is rejected when the upper voxel is occupied');
+placementBlocks.set('1,10,1', placementBlock.AIR);
+placementBlocks.set('1,11,1', placementBlock.AIR);
+placementState.inventory.slots[0] = { id: 'cobblestone', count: 2, durability: null };
+placementAnimals.entities.push({ species: 'sheep', baby: true, position: new THREE.Vector3(1.5, 10, 1.5) });
+placeBlock();
+assert.deepEqual(placementWrites, [], 'animal overlap rejects placement before writing the block');
+assert.equal(placementState.inventory.slots[0].count, 2, 'animal overlap does not consume the held stack');
+assert.deepEqual(placementMessages.at(-1), ['动物挡住了', 'error'], 'animal overlap gives the requested short feedback');
+placementAnimals.entities.length = 0;
+placeBlock();
+assert.deepEqual(placementWrites.at(-1), [1, 10, 1, 4], 'placement succeeds again after the animal moves away');
 
 const sneakSection = source.slice(source.indexOf('function hasFootSupport'), source.indexOf('function moveVertical'));
 const sneakState = { world: { blocksMovement: (x, y, z) => y === 49 && x >= 0 && x <= 1 && z === 0 }, mode: 'survival' };

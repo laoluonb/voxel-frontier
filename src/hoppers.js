@@ -4,12 +4,12 @@ import { BLOCK } from './world.js';
 export const HOPPER_SLOTS = 5;
 export const HOPPER_TRANSFER_SECONDS = 0.25;
 
-export function createHopperState(facing = 0) {
-  return { facing: ((Math.floor(facing) % 4) + 4) % 4, slots: Array(HOPPER_SLOTS).fill(null), cooldown: 0 };
+export function createHopperState(facing = 0, output = 'down') {
+  return { facing: ((Math.floor(facing) % 4) + 4) % 4, output: output === 'horizontal' ? 'horizontal' : 'down', slots: Array(HOPPER_SLOTS).fill(null), cooldown: 0 };
 }
 
 export function sanitizeHopperState(data) {
-  const state = createHopperState(data?.facing);
+  const state = createHopperState(data?.facing, data?.output);
   if (Array.isArray(data?.slots)) {
     state.slots = Array.from({ length: HOPPER_SLOTS }, (_, index) => {
       const stack = data.slots[index];
@@ -59,7 +59,10 @@ function resolveContainer(world, hoppers, furnaces, chests, x, y, z, options) {
     return { type: 'chest', key: chestKey, x, y, z, slots: chests.get(chestKey) };
   }
   if (id === BLOCK.HOPPER) {
-    if (!hoppers.has(key)) hoppers.set(key, createHopperState(world.getBlockState(x, y, z).facing));
+    if (!hoppers.has(key)) {
+      const blockState = world.getBlockState(x, y, z);
+      hoppers.set(key, createHopperState(blockState.facing, blockState.output));
+    }
     return { type: 'hopper', key, x, y, z, slots: hoppers.get(key).slots };
   }
   return null;
@@ -81,12 +84,15 @@ function findSource(world, hoppers, furnaces, chests, hopper, options) {
 }
 
 function findTarget(world, hoppers, furnaces, chests, hopper, options) {
+  if (hopper.state.output === 'horizontal') {
+    const [dx, dz] = getFacingOffset(hopper.state.facing);
+    const facing = resolveContainer(world, hoppers, furnaces, chests, hopper.x + dx, hopper.y, hopper.z + dz, options);
+    if (!facing || facing.key === hopper.key) return null;
+    return { ...facing, slotIndex: facing.type === 'furnace' ? 0 : null };
+  }
   const below = resolveContainer(world, hoppers, furnaces, chests, hopper.x, hopper.y - 1, hopper.z, options);
-  if (below && below.key !== hopper.key) return { ...below, slotIndex: below.type === 'furnace' ? 0 : null };
-  const [dx, dz] = getFacingOffset(hopper.state.facing);
-  const facing = resolveContainer(world, hoppers, furnaces, chests, hopper.x + dx, hopper.y, hopper.z + dz, options);
-  if (!facing || facing.key === hopper.key) return null;
-  return { ...facing, slotIndex: facing.type === 'furnace' ? 0 : null };
+  if (!below || below.key === hopper.key) return null;
+  return { ...below, slotIndex: below.type === 'furnace' ? 0 : null };
 }
 
 function transferOne(source, target) {

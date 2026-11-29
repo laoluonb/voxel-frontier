@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import { BLOCK } from './world.js';
 
+export function animalCollider(entity) {
+  const definition = entity?.species === 'sheep' ? { radius: 0.38, height: 1.2 }
+    : entity?.species === 'cow' ? { radius: 0.42, height: 1.35 }
+      : { radius: 0.28, height: 1 };
+  const scale = entity?.baby ? 0.55 : 1;
+  return { radius: definition.radius * scale, height: definition.height * scale };
+}
+
 export const SHEEP = Object.freeze({ maxHealth: 6, maxCount: 6, breedLove: 30, breedCooldown: 60, growSeconds: 180, woolRegrowSeconds: 180 });
 export const CHICKEN = Object.freeze({ maxHealth: 4, maxCount: 8, breedLove: 20, breedCooldown: 45, growSeconds: 120 });
 export const COW = Object.freeze({ maxHealth: 10, maxCount: 6, breedLove: 30, breedCooldown: 60, growSeconds: 240 });
@@ -239,6 +247,7 @@ export class SheepManager {
     }
     for (const entity of [...this.entities]) {
       if (world.isChunkLoaded && !world.isChunkLoaded(entity.position.x, entity.position.z)) continue;
+      const collider = animalCollider(entity);
       entity.hitTimer = Math.max(0, entity.hitTimer - delta);
       entity.materials.forEach((material) => {
         if ('emissive' in material) material.emissive.set(entity.hitTimer > 0 ? '#5a1e14' : '#000000');
@@ -286,11 +295,11 @@ export class SheepManager {
       next.x += Math.sin(entity.direction) * step;
       next.z += Math.cos(entity.direction) * step;
       const supported = world.blocksMovement(Math.floor(next.x), Math.floor(next.y - 0.1), Math.floor(next.z));
-      if (supported && world.canEntityFit(next.x, next.y, next.z, 0.38, 1.2)) entity.position.copy(next);
+      if (supported && world.canEntityFit(next.x, next.y, next.z, collider.radius, collider.height)) entity.position.copy(next);
       else entity.direction += Math.PI * 0.75;
       entity.velocityY = Math.max(-16, entity.velocityY - 18 * delta);
       const nextY = entity.position.y + entity.velocityY * delta;
-      if (world.canEntityFit(entity.position.x, nextY, entity.position.z, 0.38, 1.2)) {
+      if (world.canEntityFit(entity.position.x, nextY, entity.position.z, collider.radius, collider.height)) {
         entity.position.y = nextY;
         entity.grounded = false;
       } else {
@@ -424,6 +433,7 @@ export class ChickenManager {
     }
     for (const entity of [...this.entities]) {
       if (world.isChunkLoaded && !world.isChunkLoaded(entity.position.x, entity.position.z)) continue;
+      const collider = animalCollider(entity);
       entity.hitTimer = Math.max(0, entity.hitTimer - delta);
       entity.materials.forEach((material) => {
         if ('emissive' in material) material.emissive.set(entity.hitTimer > 0 ? '#5a1e14' : '#000000');
@@ -462,11 +472,11 @@ export class ChickenManager {
       next.x += Math.sin(entity.direction) * step;
       next.z += Math.cos(entity.direction) * step;
       const supported = world.blocksMovement(Math.floor(next.x), Math.floor(next.y - 0.1), Math.floor(next.z));
-      if (supported && world.canEntityFit(next.x, next.y, next.z, 0.28, 1)) entity.position.copy(next);
+      if (supported && world.canEntityFit(next.x, next.y, next.z, collider.radius, collider.height)) entity.position.copy(next);
       else entity.direction += Math.PI * 0.75;
       entity.velocityY = Math.max(-16, entity.velocityY - 18 * delta);
       const nextY = entity.position.y + entity.velocityY * delta;
-      if (world.canEntityFit(entity.position.x, nextY, entity.position.z, 0.28, 1)) {
+      if (world.canEntityFit(entity.position.x, nextY, entity.position.z, collider.radius, collider.height)) {
         entity.position.y = nextY;
         entity.grounded = false;
       } else {
@@ -600,6 +610,7 @@ export class CowManager {
     }
     for (const entity of [...this.entities]) {
       if (world.isChunkLoaded && !world.isChunkLoaded(entity.position.x, entity.position.z)) continue;
+      const collider = animalCollider(entity);
       entity.hitTimer = Math.max(0, entity.hitTimer - delta);
       entity.materials.forEach((material) => {
         if ('emissive' in material) material.emissive.set(entity.hitTimer > 0 ? '#5a1e14' : '#000000');
@@ -638,11 +649,11 @@ export class CowManager {
       next.x += Math.sin(entity.direction) * step;
       next.z += Math.cos(entity.direction) * step;
       const supported = world.blocksMovement(Math.floor(next.x), Math.floor(next.y - 0.1), Math.floor(next.z));
-      if (supported && world.canEntityFit(next.x, next.y, next.z, 0.42, 1.35)) entity.position.copy(next);
+      if (supported && world.canEntityFit(next.x, next.y, next.z, collider.radius, collider.height)) entity.position.copy(next);
       else entity.direction += Math.PI * 0.75;
       entity.velocityY = Math.max(-16, entity.velocityY - 18 * delta);
       const nextY = entity.position.y + entity.velocityY * delta;
-      if (world.canEntityFit(entity.position.x, nextY, entity.position.z, 0.42, 1.35)) {
+      if (world.canEntityFit(entity.position.x, nextY, entity.position.z, collider.radius, collider.height)) {
         entity.position.y = nextY;
         entity.grounded = false;
       } else {
