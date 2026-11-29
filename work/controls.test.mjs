@@ -61,8 +61,8 @@ const interactionState = {
   saveDirty: false,
 };
 const interactionKeys = new Set(['ShiftLeft']);
-const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'keys', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBoneMeal', 'searchTowerChest', 'useBucket', 'placeBlock', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'openHopper', 'openAnvilEnchant', 'sleepInBed', 'toggleDoor', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
-  interactionState, BLOCK, BLOCKS, interactionKeys, () => false, () => false, () => false, () => false, () => false, () => false,
+const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'keys', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBoneMeal', 'searchTowerChest', 'interactSupplyLine', 'useBucket', 'placeBlock', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'openHopper', 'openAnvilEnchant', 'sleepInBed', 'toggleDoor', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
+  interactionState, BLOCK, BLOCKS, interactionKeys, () => false, () => false, () => false, () => false, () => false, () => false, () => false,
   () => { placements++; }, () => {}, () => {}, () => {}, () => { chestOpens++; }, () => { hopperOpens++; }, () => {}, () => {}, () => {}, () => {}, () => {}, () => {},
 );
 assert.equal(interactBlock(), true);

@@ -37,6 +37,7 @@ Object.assign(ITEMS, {
   miner_log: { id: 'miner_log', name: '矿工日志', type: 'material', color: '#d2a45f', maxStack: 1 },
   enchanted_book: { id: 'enchanted_book', name: '附魔书', type: 'material', color: '#8d5bb5', maxStack: 1 },
   boat: { id: 'boat', name: '木船', type: 'material', color: '#9a7046', maxStack: 1 },
+  minecart: { id: 'minecart', name: '矿车', type: 'minecart', color: '#7d878a', maxStack: 1 },
   wool: { id: 'wool', name: '羊毛', type: 'material', color: '#e6e2d5', maxStack: 64 },
   string: { id: 'string', name: '线', type: 'material', color: '#d8d6ca', maxStack: 64 },
   feather: { id: 'feather', name: '羽毛', type: 'material', color: '#e8e8df', maxStack: 64 },
@@ -202,7 +203,9 @@ export const RECIPES = [
   { id: 'iron_hoe', name: '铁锄', size: 3, pattern: ['II', ' S', ' S'], key: { I: 'iron_ingot', S: 'stick' }, result: { id: 'iron_hoe', count: 1 } },
   { id: 'furnace', name: '熔炉', size: 3, pattern: ['CCC', 'C C', 'CCC'], key: { C: 'cobblestone' }, result: { id: 'furnace', count: 1 } },
   { id: 'chest', name: '箱子', size: 3, pattern: ['PPP', 'P P', 'PPP'], key: { P: 'planks' }, result: { id: 'chest', count: 1 } },
-  { id: 'hopper', name: '漏斗', size: 3, pattern: ['III', 'ICI', ' I '], key: { I: 'iron_ingot', C: 'chest' }, result: { id: 'hopper', count: 1 } },
+  { id: 'hopper', name: '漏斗', size: 3, pattern: ['III', 'ICI', '   '], key: { I: 'iron_ingot', C: 'chest' }, result: { id: 'hopper', count: 1 } },
+  { id: 'rail', name: '铁轨', size: 3, pattern: ['I I', 'ISI', 'I I'], key: { I: 'iron_ingot', S: 'stick' }, result: { id: 'rail', count: 6 } },
+  { id: 'minecart', name: '矿车', size: 3, pattern: ['I I', 'III', '   '], key: { I: 'iron_ingot' }, result: { id: 'minecart', count: 1 } },
   { id: 'bed', name: '简易床', size: 3, pattern: ['PPP', 'SSS'], key: { P: 'planks', S: 'stick' }, result: { id: 'bed', count: 1 } },
   { id: 'wool_bed', name: '羊毛床', size: 3, pattern: ['WWW', 'PPP'], key: { W: 'wool', P: 'planks' }, result: { id: 'bed', count: 1 } },
   { id: 'fence', name: '橡木栅栏', size: 3, pattern: ['PSP', 'PSP'], key: { P: 'planks', S: 'stick' }, result: { id: 'fence', count: 3 } },
@@ -709,6 +712,16 @@ export function getItemIcon(id) {
     ctx.fillRect(15, 24, 34, 8);
     ctx.fillStyle = '#6f4d32';
     ctx.fillRect(25, 34, 14, 5);
+  } else if (id === 'minecart') {
+    ctx.fillStyle = '#3d4649';
+    ctx.fillRect(12, 34, 40, 18);
+    ctx.fillStyle = '#7d878a';
+    ctx.fillRect(15, 28, 34, 18);
+    ctx.fillStyle = '#b7c0c1';
+    ctx.fillRect(18, 31, 28, 4);
+    ctx.fillStyle = '#272d2f';
+    ctx.fillRect(16, 46, 10, 10);
+    ctx.fillRect(38, 46, 10, 10);
   } else if (id === 'map') {
     ctx.fillStyle = '#6f5636';
     ctx.fillRect(10, 8, 44, 48);

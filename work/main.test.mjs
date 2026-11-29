@@ -207,7 +207,7 @@ assert.match(source, /if \(!state\.paused && !state\.modal && !state\.survival\.
 const dropFunctions = source.slice(source.indexOf('function hasClearVoxelPath'), source.indexOf('function updateParticles'));
 const dropUpdateSection = source.slice(source.indexOf('function updateItemDrops'), source.indexOf('function updateParticles'));
 assert.ok((dropUpdateSection.match(/hasClearVoxelPath\(pickupTarget, drop\.mesh\.position\)/g) || []).length >= 2, 'attraction and pickup each check the solid-block path');
-function createDropScenario(raycastResult) {
+function createDropScenario(raycastResult, loaded = true) {
   const drop = {
     id: 'stone', count: 3, durability: null, age: 2, delay: 0, grounded: true, mergeOnGround: false,
     velocity: new THREE.Vector3(),
@@ -220,6 +220,7 @@ function createDropScenario(raycastResult) {
     paused: false,
     survival: { dead: false },
     world: {
+      isChunkLoaded: () => loaded,
       raycast(from, direction, maxDistance, solidOnly) {
         raycastCalls++;
         assert.equal(solidOnly, true, 'drop path checks only stop at solid blocks');
@@ -263,6 +264,14 @@ const clearScenario = createDropScenario(null);
 for (let frame = 0; frame < 30 && clearScenario.drops.length; frame++) clearScenario.controls.updateItemDrops(0.05);
 assert.equal(clearScenario.pickedUp, 3, 'clear paths still allow normal attraction and pickup');
 assert.equal(clearScenario.drops.length, 0, 'picked-up drops are removed normally');
+const unloadedScenario = createDropScenario(null, false);
+const unloadedPosition = unloadedScenario.drop.mesh.position.clone();
+const unloadedVelocity = unloadedScenario.drop.velocity.clone();
+for (let frame = 0; frame < 20; frame++) unloadedScenario.controls.updateItemDrops(0.05);
+assert.equal(unloadedScenario.drop.age, 2, 'unloaded chunks pause drop aging');
+assert.ok(unloadedScenario.drop.mesh.position.equals(unloadedPosition), 'unloaded chunks pause drop gravity and movement');
+assert.ok(unloadedScenario.drop.velocity.equals(unloadedVelocity), 'unloaded chunks preserve drop velocity for later settling');
+assert.equal(unloadedScenario.pickedUp, 0, 'unloaded drops cannot be picked up from afar');
 const callsBeforeCoincidentPath = clearScenario.raycastCalls;
 assert.equal(clearScenario.controls.hasClearVoxelPath(clearScenario.drop.mesh.position, clearScenario.drop.mesh.position), true, 'coincident endpoints have a clear path');
 assert.equal(clearScenario.raycastCalls, callsBeforeCoincidentPath, 'coincident endpoints do not need a raycast');
@@ -443,7 +452,7 @@ const anvilState = {
 };
 const anvilToasts = [];
 let anvilOpens = 0;
-const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'enchantmentField', 'ENCHANTMENTS', 'getPlayerLevel', 'spendPlayerLevels', 'getEnchantBookUpgrade', 'applyEnchantBook', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBoneMeal', 'searchTowerChest', 'useBucket', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'keys', 'openHopper', 'openAnvilEnchant', 'sleepInBed', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
+const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'enchantmentField', 'ENCHANTMENTS', 'getPlayerLevel', 'spendPlayerLevels', 'getEnchantBookUpgrade', 'applyEnchantBook', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBoneMeal', 'searchTowerChest', 'interactSupplyLine', 'useBucket', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'keys', 'openHopper', 'openAnvilEnchant', 'sleepInBed', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
   anvilState,
   { ANVIL: 30 },
   { 30: { interactive: true } },
@@ -454,6 +463,7 @@ const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'enchant
   () => true,
   getEnchantBookUpgrade,
   applyEnchantBook,
+  () => false,
   () => false,
   () => false,
   () => false,
@@ -1439,11 +1449,11 @@ const targetFunction = source.slice(source.indexOf('function updateTarget()'), s
 const targetState = { world: null, gameStarted: true, paused: false, modal: null, mode: 'survival' };
 const targetCamera = { position: new THREE.Vector3(), getWorldDirection(direction) { direction.set(0, 0, -1); } };
 const targetSelection = { visible: false, position: new THREE.Vector3() };
-const targetRuntime = new Function('state', 'camera', 'raycasterDirection', 'monsterManager', 'sheepManager', 'chickenManager', 'cowManager', 'boatManager', 'selectionBox', 'crackMesh', 'updateTargetInfo', `${targetFunction}; return updateTarget;`)(
+const targetRuntime = new Function('state', 'camera', 'raycasterDirection', 'monsterManager', 'sheepManager', 'chickenManager', 'cowManager', 'boatManager', 'minecartManager', 'selectionBox', 'crackMesh', 'updateTargetInfo', `${targetFunction}; return updateTarget;`)(
   targetState, targetCamera, new THREE.Vector3(0, 0, -1),
   { raycast: () => ({ type: 'monster', distance: 4, entity: { position: new THREE.Vector3() } }) },
   { raycast: () => ({ type: 'animal', distance: 2, entity: { species: 'sheep', position: new THREE.Vector3() } }) },
-  { raycast: () => null }, { raycast: () => null }, { raycast: () => null },
+  { raycast: () => null }, { raycast: () => null }, { raycast: () => null }, { raycast: () => null },
   targetSelection, { visible: false }, () => {},
 );
 targetState.world = { raycast: () => ({ type: 'block', distance: 3, x: 0, y: 0, z: -3, id: 1 }), raycastVillager: () => null };
@@ -1594,5 +1604,20 @@ assert.equal(useBucket(), true, 'pouring toward an occupied voxel is handled wit
 assert.equal(bucketState.inventory.slots[0].id, 'water_bucket', 'rejected pouring preserves the water bucket');
 assert.match(source, /if \(state\.world\?\.updateSaplings\(delta\)\) state\.saveDirty = true;/, 'active frames advance and persist sapling growth');
 assert.match(source, /state\.world\.updateSaplings\(skippedSeconds\);/, 'sleep advances sapling growth by the skipped duration');
+
+const repairSection = source.slice(source.indexOf('function repairHeldEquipment'), source.indexOf('function executeVillageQuest'));
+const repairInventory = new Inventory();
+repairInventory.slots.fill(null);
+repairInventory.slots[0] = { id: 'iron_sword', count: 1, durability: 12, enchantments: { efficiency: 2 } };
+repairInventory.addItem('iron_ingot', 1);
+repairInventory.addItem('cobblestone', 2);
+const repairState = { inventory: repairInventory };
+const repairHeldEquipment = new Function('state', 'ITEMS', `${repairSection}; return repairHeldEquipment;`)(repairState, ITEMS);
+assert.equal(repairHeldEquipment().ok, true);
+assert.equal(repairInventory.slots[0].durability, 251, 'blacksmith repair restores the actual held sword to 251/251');
+assert.deepEqual(repairInventory.slots[0].enchantments, { efficiency: 2 }, 'blacksmith repair preserves enchantments');
+assert.equal(repairInventory.countItem('iron_ingot'), 0);
+assert.equal(repairInventory.countItem('cobblestone'), 0, 'successful repair consumes exactly one ingot and two cobblestones');
+assert.equal(repairHeldEquipment().ok, false, 'a fully repaired item cannot consume materials again');
 
 console.log('Main integration tests passed: saves, interactions, commissions, creative tools, dragging, furnaces, crop and sugarcane conservation, cows, boats, fishing, shield input, proportional armor, isolated enchantments, camera filtering, survival, combat, death drops/respawn, two-voxel doors, finite bucket water, sneak edge safety and navigation toggles.');

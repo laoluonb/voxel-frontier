@@ -7,6 +7,7 @@ export const VILLAGE_QUEST = Object.freeze({
 
 export const REBUILD_QUEST_ID = 'village_rebuild';
 export const TOWER_QUEST_ID = 'lost_watchtower';
+export const SUPPLY_QUEST_ID = 'mine_supply_line';
 export const MINE_ENTRANCE_OFFSET = 6;
 
 export function getVillageMineEntrance(mine) {
@@ -32,6 +33,12 @@ export const QUEST_DEFINITIONS = Object.freeze({
     title: '失联瞭望塔',
     summary: '前往荒废瞭望塔寻找矿工日志，并安全返回原村。',
   },
+  mine_supply_line: {
+    id: SUPPLY_QUEST_ID,
+    chapter: '第三章 · 矿脉与补给线',
+    title: '矿脉与补给线',
+    summary: '循着矿工日志找到旧矿脉，修复断轨并用矿车把补给运回原村。',
+  },
 });
 
 export const REBUILD_OPTIONS = Object.freeze({
@@ -53,6 +60,7 @@ const QUEST_PHASES = {
   repair_village_mine: ['available', 'active', 'mining', 'smelting', 'completed'],
   village_rebuild: ['locked', 'choice', 'active', 'completed'],
   lost_watchtower: ['locked', 'available', 'active', 'return', 'completed'],
+  mine_supply_line: ['locked', 'available', 'active', 'return', 'completed'],
 };
 
 export function createVillageQuest() {
@@ -83,6 +91,19 @@ export function createVillageQuest() {
         ruin: null,
         searched: false,
         encounterDefeated: false,
+        guard: null,
+        rewardClaimed: false,
+      },
+      mine_supply_line: {
+        id: SUPPLY_QUEST_ID,
+        phase: 'locked',
+        village: null,
+        site: null,
+        repaired: false,
+        repairedSegments: 0,
+        cargoLoaded: false,
+        delivered: false,
+        cartId: null,
         rewardClaimed: false,
       },
     },
@@ -156,7 +177,7 @@ export function restoreVillageQuest(data) {
           entry.village = { x: entry.worldChanges.facility.x - 30, z: entry.worldChanges.facility.z + 28 };
         }
         if (!entry.village) entry.village = quest.quests[VILLAGE_QUEST.id].village;
-      } else {
+      } else if (id === TOWER_QUEST_ID) {
         entry.village = Number.isInteger(saved.village?.x) && Number.isInteger(saved.village?.z)
           ? { x: saved.village.x, z: saved.village.z }
           : quest.quests[REBUILD_QUEST_ID].village;
@@ -165,6 +186,29 @@ export function restoreVillageQuest(data) {
           : null;
         entry.searched = saved.searched === true;
         entry.encounterDefeated = saved.encounterDefeated === true;
+        entry.guard = saved.guard && [saved.guard.x, saved.guard.y, saved.guard.z, saved.guard.health].every(Number.isFinite)
+          ? { x: saved.guard.x, y: saved.guard.y, z: saved.guard.z, health: Math.max(1, saved.guard.health) }
+          : null;
+      } else {
+        entry.village = Number.isInteger(saved.village?.x) && Number.isInteger(saved.village?.z)
+          ? { x: saved.village.x, z: saved.village.z }
+          : quest.quests[TOWER_QUEST_ID].village;
+        const site = saved.site;
+        entry.site = site && [site.start?.x, site.start?.z, site.end?.x, site.end?.z, site.y].every(Number.isInteger)
+          ? {
+            start: { x: site.start.x, z: site.start.z },
+            end: { x: site.end.x, z: site.end.z },
+            y: site.y,
+            direction: site.direction ? { x: Math.sign(site.direction.x), z: Math.sign(site.direction.z) } : { x: 1, z: 0 },
+            broken: Array.isArray(site.broken) ? site.broken.filter((cell) => [cell.x, cell.z].every(Number.isInteger)).slice(0, 8).map((cell) => ({ x: cell.x, z: cell.z })) : [],
+            chest: site.chest && [site.chest.x, site.chest.z].every(Number.isInteger) ? { x: site.chest.x, z: site.chest.z } : null,
+          }
+          : null;
+        entry.repaired = saved.repaired === true;
+        entry.repairedSegments = Number.isInteger(saved.repairedSegments) ? Math.max(0, saved.repairedSegments) : 0;
+        entry.cargoLoaded = saved.cargoLoaded === true;
+        entry.delivered = saved.delivered === true;
+        entry.cartId = Number.isInteger(saved.cartId) ? saved.cartId : null;
       }
     }
     quest.activeId = QUEST_DEFINITIONS[data.activeId] ? data.activeId : null;
@@ -177,6 +221,13 @@ export function restoreVillageQuest(data) {
       tower.village = quest.quests[REBUILD_QUEST_ID].village;
       quest.activeId = TOWER_QUEST_ID;
       quest.trackedId = TOWER_QUEST_ID;
+    }
+    if (quest.quests[TOWER_QUEST_ID].phase === 'completed' && quest.quests[SUPPLY_QUEST_ID].phase === 'locked') {
+      const supply = quest.quests[SUPPLY_QUEST_ID];
+      supply.phase = 'available';
+      supply.village = quest.quests[TOWER_QUEST_ID].village;
+      quest.activeId = SUPPLY_QUEST_ID;
+      quest.trackedId = SUPPLY_QUEST_ID;
     }
     if (Array.isArray(data.log)) {
       quest.log = data.log.slice(0, 40).map((entry) => ({
@@ -208,7 +259,8 @@ export function getVillageQuestVillage(questState, nearestVillage = null) {
   if (inferred && entry) entry.village = inferred;
   if (inferred) return inferred;
   const rebuild = getQuestEntry(questState, REBUILD_QUEST_ID);
-  return rebuild?.village || nearestVillage || null;
+  const supply = getQuestEntry(questState, SUPPLY_QUEST_ID);
+  return rebuild?.village || supply?.village || nearestVillage || null;
 }
 
 export function getActiveQuest(questState) {
@@ -300,6 +352,18 @@ export function getVillageQuestStatus(inventory, questState, furnaces = []) {
     };
   }
 
+  if (entry.id === SUPPLY_QUEST_ID) {
+    if (entry.phase === 'available') return { ok: false, label: '接受委托', reason: '', requirements: [] };
+    if (entry.phase === 'return') return { ok: true, label: '交付补给', reason: '补给已运回原村，向原村民交付并领取奖励。', requirements: [] };
+    if (!entry.repaired) {
+      const cost = questState.quests[REBUILD_QUEST_ID].choice === 'blacksmith' ? 1 : 2;
+      const owned = inventory?.countItem('iron_ingot') || 0;
+      return { ok: owned >= cost, label: owned >= cost ? '修复断轨' : '缺少铁锭', reason: `携带铁锭右键断裂铁轨；当前路线需要 ${cost} 块铁锭。`, requirements: [{ id: 'iron_ingot', count: cost, owned }] };
+    }
+    if (!entry.cargoLoaded) return { ok: false, label: '装载补给', reason: '前往旧矿脉站点，右键补给箱或任务矿车装载。', requirements: [] };
+    return { ok: false, label: '发车回村', reason: '再次右键任务矿车，沿修复好的铁轨返回原村。', requirements: [] };
+  }
+
   if (entry.phase === 'choice') {
     return { ok: false, label: '选择重建方向', reason: '铁匠铺与仓库只能先重建一个', requirements: [] };
   }
@@ -336,6 +400,20 @@ export function getVillageQuestObjective(inventory, questState, furnaces = [], n
     next = '前往瞭望塔，击败拦路怪物并右键中央宝箱搜寻矿工日志。';
   } else if (entry.id === TOWER_QUEST_ID && entry.phase === 'return') {
     next = status.ok ? '矿工日志已找到，返回原村向原村民交付。' : '返回瞭望塔中央宝箱寻找矿工日志。';
+  } else if (entry.id === SUPPLY_QUEST_ID && entry.phase === 'available') {
+    next = '返回原村，向原村民接取「矿脉与补给线」。';
+  } else if (entry.id === SUPPLY_QUEST_ID && entry.phase === 'active') {
+    target = entry.site?.end;
+    targetLabel = '旧矿脉站点';
+    if (!entry.repaired) {
+      const broken = entry.site?.broken?.[Math.min(entry.repairedSegments || 0, (entry.site?.broken?.length || 1) - 1)] || entry.site?.end;
+      target = broken ? { ...broken, y: entry.site.y } : entry.site?.end;
+      targetLabel = '断裂铁轨';
+      next = '携带铁锭前往旧矿脉，右键断裂铁轨完成维修。';
+    } else if (!entry.cargoLoaded) next = '断轨已修复，右键旧矿脉的补给箱或任务矿车装载。';
+    else next = '补给已装车，再次右键任务矿车发回原村。';
+  } else if (entry.id === SUPPLY_QUEST_ID && entry.phase === 'return') {
+    next = '补给已运回，返回原村向原村民交付。';
   } else if (entry.id === VILLAGE_QUEST.id && entry.phase === 'active') {
     next = status.ok ? '材料齐全，返回村庄交付 8 圆石和 2 火把。' : '收集圆石 ×8、火把 ×2，并制作一把石镐。';
   } else if (entry.id === VILLAGE_QUEST.id && entry.phase === 'mining') {
@@ -475,6 +553,7 @@ export function acceptTowerQuest(questState, village, ruin, day = 1) {
   tower.ruin = { id: String(ruin.id), x: ruin.x, y: ruin.y, z: ruin.z, name: '荒废瞭望塔' };
   tower.searched = false;
   tower.encounterDefeated = false;
+  tower.guard = null;
   tower.rewardClaimed = false;
   questState.activeId = TOWER_QUEST_ID;
   questState.trackedId = TOWER_QUEST_ID;
@@ -482,11 +561,16 @@ export function acceptTowerQuest(questState, village, ruin, day = 1) {
   return { ok: true };
 }
 
-export function collectMinerLog(inventory, questState, day = 1) {
+export function collectMinerLog(inventory, questState, day = 1, recover = false) {
   const tower = getQuestEntry(questState, TOWER_QUEST_ID);
-  if (!tower || tower.phase !== 'active' || tower.searched) return { ok: false, reason: '当前不能搜寻日志' };
+  const recovering = recover && tower?.phase === 'return' && tower.searched && !tower.rewardClaimed;
+  if (!tower || (!recovering && (tower.phase !== 'active' || tower.searched))) return { ok: false, reason: '当前不能搜寻日志' };
   if (!inventory?.canAddItem('miner_log', 1)) return { ok: false, reason: '背包已满，请先腾出一格再搜寻矿工日志' };
   if (inventory.addItem('miner_log', 1) !== 0) return { ok: false, reason: '背包空间不足' };
+  if (recovering) {
+    addQuestLog(questState, '已从瞭望塔取回遗失的矿工日志，可以返回原村继续交付。', day);
+    return { ok: true };
+  }
   tower.searched = true;
   tower.phase = 'return';
   addQuestLog(questState, '在瞭望塔中央宝箱中找到矿工日志。日志提到村庄东侧的旧矿道，必须尽快返回原村。', day);
@@ -496,18 +580,102 @@ export function collectMinerLog(inventory, questState, day = 1) {
 export function completeTowerQuest(inventory, questState, day = 1) {
   const tower = getQuestEntry(questState, TOWER_QUEST_ID);
   if (!tower || tower.phase !== 'return' || tower.rewardClaimed) return { ok: false, reason: '当前不能交付瞭望塔委托' };
-  if ((inventory?.countItem('miner_log') || 0) < 1) return { ok: false, reason: '缺少矿工日志' };
-  const originalSlots = inventory.slots.map((stack) => stack ? { ...stack } : null);
-  inventory.removeItem('miner_log', 1);
-  const leftover = inventory.addItem('emerald', 5) + inventory.addItem('iron_ingot', 2);
+  if ((inventory?.countItem('miner_log') || 0) < 1) return { ok: false, reason: '缺少矿工日志；可返回瞭望塔取回' };
+  const probe = {
+    slots: inventory.slots.map((stack) => stack ? { ...stack } : null),
+    offhand: inventory.offhand ? { ...inventory.offhand } : null,
+  };
+  probe.removeItem = inventory.removeItem.bind(probe);
+  probe.addItem = inventory.addItem.bind(probe);
+  probe.removeItem('miner_log', 1);
+  const leftover = probe.addItem('emerald', 5) + probe.addItem('iron_ingot', 2);
   if (leftover) {
-    inventory.slots = originalSlots;
-    return { ok: false, reason: '背包空间不足，材料未扣除；请腾出奖励空间后再交付' };
+    return { ok: false, reason: '背包无法完整容纳绿宝石 ×5 和铁锭 ×2；请腾出奖励空间后再交付' };
   }
+  inventory.removeItem('miner_log', 1);
+  inventory.addItem('emerald', 5);
+  inventory.addItem('iron_ingot', 2);
   tower.phase = 'completed';
   tower.rewardClaimed = true;
+  const supply = questState.quests[SUPPLY_QUEST_ID];
+  supply.phase = 'available';
+  supply.village = tower.village ? { ...tower.village } : supply.village;
+  questState.activeId = SUPPLY_QUEST_ID;
+  questState.trackedId = SUPPLY_QUEST_ID;
+  addQuestLog(questState, '矿工日志已交付。瞭望塔事件解决；日志中的旧矿脉坐标引出了第三章「矿脉与补给线」。', day);
+  return { ok: true };
+}
+
+export function acceptSupplyQuest(questState, village, site, day = 1) {
+  const supply = getQuestEntry(questState, SUPPLY_QUEST_ID);
+  if (!supply || supply.phase !== 'available' || !supply.village || !site) return { ok: false, reason: '当前不能接取补给线委托' };
+  if (supply.village.x !== village?.x || supply.village.z !== village?.z) return { ok: false, reason: '请返回原村接取委托' };
+  supply.phase = 'active';
+  supply.site = {
+    start: { ...site.start }, end: { ...site.end }, y: site.y,
+    direction: { ...site.direction },
+    broken: site.broken.map((cell) => ({ ...cell })),
+    chest: site.chest ? { ...site.chest } : null,
+  };
+  supply.repaired = false;
+  supply.repairedSegments = 0;
+  supply.cargoLoaded = false;
+  supply.delivered = false;
+  supply.cartId = null;
+  supply.rewardClaimed = false;
+  questState.activeId = SUPPLY_QUEST_ID;
+  questState.trackedId = SUPPLY_QUEST_ID;
+  addQuestLog(questState, '已接取「矿脉与补给线」。旧矿脉的运输线断了一截，修复后把补给装车运回原村。', day);
+  return { ok: true };
+}
+
+export function repairSupplySegment(questState, day = 1) {
+  const supply = getQuestEntry(questState, SUPPLY_QUEST_ID);
+  if (!supply || supply.phase !== 'active' || supply.repaired) return { ok: false, reason: '当前无需修复铁轨' };
+  supply.repairedSegments++;
+  if (supply.repairedSegments >= (supply.site?.broken?.length || 1)) {
+    supply.repaired = true;
+    addQuestLog(questState, '旧矿脉断轨已全部修复，运输线重新贯通。', day);
+  }
+  return { ok: true };
+}
+
+export function loadSupplyCart(questState, day = 1) {
+  const supply = getQuestEntry(questState, SUPPLY_QUEST_ID);
+  if (!supply || supply.phase !== 'active' || !supply.repaired || supply.cargoLoaded) return { ok: false, reason: '当前不能装载补给' };
+  supply.cargoLoaded = true;
+  addQuestLog(questState, '补给已装上矿车，再次右键矿车即可发回原村。', day);
+  return { ok: true };
+}
+
+export function finishSupplyDelivery(questState, day = 1) {
+  const supply = getQuestEntry(questState, SUPPLY_QUEST_ID);
+  if (!supply || supply.phase !== 'active' || !supply.cargoLoaded || supply.delivered) return { ok: false, reason: '补给尚未装车' };
+  supply.delivered = true;
+  supply.phase = 'return';
+  addQuestLog(questState, '矿车把旧矿脉补给运回原村。向原村民交付并领取章节奖励。', day);
+  return { ok: true };
+}
+
+export function completeSupplyQuest(inventory, questState, day = 1) {
+  const supply = getQuestEntry(questState, SUPPLY_QUEST_ID);
+  if (!supply || supply.phase !== 'return' || supply.rewardClaimed) return { ok: false, reason: '当前不能交付补给线委托' };
+  const warehouse = questState.quests[REBUILD_QUEST_ID].choice === 'warehouse';
+  const rewards = warehouse ? [['emerald', 10], ['iron_ingot', 3]] : [['emerald', 8], ['iron_ingot', 3]];
+  const probe = {
+    slots: inventory.slots.map((stack) => stack ? { ...stack } : null),
+    offhand: inventory.offhand ? { ...inventory.offhand } : null,
+  };
+  probe.addItem = inventory.addItem.bind(probe);
+  if (rewards.some(([id, count]) => probe.addItem(id, count) > 0)) {
+    return { ok: false, reason: '背包无法完整容纳章节奖励；请腾出空间后再交付' };
+  }
+  for (const [id, count] of rewards) inventory.addItem(id, count);
+  supply.phase = 'completed';
+  supply.rewardClaimed = true;
+  supply.delivered = true;
   questState.activeId = null;
   questState.trackedId = null;
-  addQuestLog(questState, '矿工日志已交付。瞭望塔事件解决，村庄恢复与外界的联系；第二章完成。', day);
+  addQuestLog(questState, warehouse ? '仓库路线完成补给线，额外获得 2 颗绿宝石。第三章完成。' : '铁匠铺路线完成补给线。第三章完成。', day);
   return { ok: true };
 }

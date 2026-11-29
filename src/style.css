@@ -319,6 +319,7 @@ kbd { font-family: inherit; }
 .quest-actions button { min-height: 34px; padding: 8px 12px; border: 1px solid rgba(212,230,139,.3); color: var(--accent); background: rgba(212,230,139,.08); font-size: 9px; }
 .quest-actions button:hover:not(:disabled) { color: #182015; background: var(--accent); }
 .quest-actions button:disabled { border-color: var(--line); color: var(--faint); background: transparent; cursor: default; }
+.quest-action-error { flex: 1 1 100%; color: #ef9a86; font-size: 8px; line-height: 1.6; text-align: right; }
 .warehouse-commissions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 13px; padding-top: 13px; border-top: 1px solid var(--line); }
 .warehouse-commissions > span { align-self: center; margin-right: 4px; color: var(--muted); font-size: 8px; }
 .warehouse-commissions button { padding: 7px 9px; border: 1px solid var(--line); color: var(--muted); background: rgba(255,255,255,.025); font-size: 8px; }
@@ -480,6 +481,7 @@ kbd { font-family: inherit; }
 #map-target-summary { margin-top: 16px; border-color: rgba(212,230,139,.38); background: rgba(212,230,139,.06); }
 #map-quest-summary { margin-top: 16px; border-color: rgba(232,197,107,.42); background: rgba(232,197,107,.07); }
 .map-cell.quest-target { outline: 2px solid #e8c56b; color: #fff2b8; }
+.map-cell.quest-edge { outline: 2px dashed #e8c56b; color: #fff2b8; background: #3d3522; }
 .map-cell.quest-village { border-color: #8fd0a0; color: #c9f5d4; }
 .map-grid { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; margin: 12px 0; }
 .map-cell { aspect-ratio: 1; display: grid; place-items: center; border: 1px solid #33443c; background: #15241f; color: #73867b; font: 700 13px/1 var(--font); }

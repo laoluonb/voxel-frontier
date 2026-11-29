@@ -263,6 +263,8 @@ export class MonsterManager {
     }
     for (let index = this.entities.length - 1; index >= 0; index--) {
       const entity = this.entities[index];
+      if (entity.questEncounter && !world.isChunkLoaded(entity.position.x, entity.position.z)) continue;
+      if (entity.questEncounter && entity.position.distanceTo(player) > 6) continue;
       entity.attackTimer = Math.max(0, entity.attackTimer - delta);
       entity.hitTimer = Math.max(0, entity.hitTimer - delta);
       entity.pathTimer -= delta;

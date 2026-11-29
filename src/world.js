@@ -83,6 +83,8 @@ export const BLOCK = Object.freeze({
   ENCHANTING_TABLE: 52,
   POTATO: 53,
   HOPPER: 54,
+  RAIL: 55,
+  BROKEN_RAIL: 56,
 });
 
 export const BLOCKS = {
@@ -140,6 +142,8 @@ export const BLOCKS = {
   [BLOCK.ENCHANTING_TABLE]: { name: '附魔台', key: 'enchanting_table', tiles: [40, 40, 40, 40, 40, 40], color: '#6d3f8f', hardness: 2.5, tool: 'pickaxe', tier: 1, interactive: true },
   [BLOCK.POTATO]: { name: '马铃薯', key: 'potato', item: false, solid: false, transparent: true, tiles: [27, 27, 27, 27, 27, 27], color: '#b8945c', hardness: 0.05 },
   [BLOCK.HOPPER]: { name: '漏斗', key: 'hopper', tiles: [41, 41, 41, 41, 41, 41], color: '#5d6669', hardness: 2.4, tool: 'pickaxe', tier: 1, interactive: true },
+  [BLOCK.RAIL]: { name: '铁轨', key: 'rail', tiles: [42, 42, 42, 42, 42, 42], color: '#9aa3a6', hardness: 0.8, tool: 'pickaxe', tier: 1, solid: false, shape: 'rail' },
+  [BLOCK.BROKEN_RAIL]: { name: '断裂铁轨', key: 'broken_rail', tiles: [43, 43, 43, 43, 43, 43], color: '#7b6a56', hardness: 0.8, tool: 'pickaxe', tier: 1, solid: false, shape: 'broken_rail', item: false, drop: null, interactive: true },
 };
 
 function isSaplingBlock(id) {
@@ -641,6 +645,30 @@ export function createAtlasTexture() {
     ctx.fillStyle = '#4b5457';
     ctx.fillRect(10, 13, 12, 6);
   });
+  tile(42, () => {
+    ctx.clearRect(0, 0, 32, 32);
+    ctx.fillStyle = '#5b4a35';
+    for (let x = 3; x < 32; x += 7) ctx.fillRect(x, 0, 3, 32);
+    ctx.fillStyle = '#aab3b5';
+    ctx.fillRect(0, 6, 32, 4);
+    ctx.fillRect(0, 22, 32, 4);
+    ctx.fillStyle = '#e0e5e5';
+    ctx.fillRect(0, 6, 32, 1);
+    ctx.fillRect(0, 22, 32, 1);
+  });
+  tile(43, () => {
+    ctx.clearRect(0, 0, 32, 32);
+    ctx.fillStyle = '#5b4a35';
+    for (let x = 3; x < 32; x += 7) ctx.fillRect(x, 0, 3, 32);
+    ctx.fillStyle = '#9b805e';
+    ctx.fillRect(0, 6, 13, 4);
+    ctx.fillRect(19, 22, 13, 4);
+    ctx.fillRect(15, 10, 4, 5);
+    ctx.fillRect(12, 18, 5, 4);
+    ctx.fillStyle = '#d0b078';
+    ctx.fillRect(0, 6, 13, 1);
+    ctx.fillRect(19, 22, 13, 1);
+  });
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -845,11 +873,13 @@ export class VoxelWorld {
       ], BLOCKS[id].tiles[0])));
     }
     this.trapdoorGeometry = this.createBoxShapeGeometry([[0, 0.0625, 0, 1, 0.125, 1]], 10);
+    this.railGeometry = this.createBoxShapeGeometry([[0, 0.03125, 0, 1, 0.0625, 1]], 42);
+    this.brokenRailGeometry = this.createBoxShapeGeometry([[0, 0.03125, 0, 1, 0.0625, 1]], 43);
     this.hopperMarkerGeometry = new THREE.BoxGeometry(0.12, 0.045, 0.46);
     this.hopperDownMarkerGeometry = new THREE.BoxGeometry(0.22, 0.045, 0.22);
     this.hopperMarkerMaterial = new THREE.MeshLambertMaterial({ color: '#20282a' });
     this.sharedGeometries = new Set([
-      this.decorationGeometry, this.caneGeometry, this.doorGeometry, this.ladderGeometry, this.fenceGeometry, this.fenceGateGeometry, this.trapdoorGeometry, this.hopperMarkerGeometry, this.hopperDownMarkerGeometry,
+      this.decorationGeometry, this.caneGeometry, this.doorGeometry, this.ladderGeometry, this.fenceGeometry, this.fenceGateGeometry, this.trapdoorGeometry, this.railGeometry, this.brokenRailGeometry, this.hopperMarkerGeometry, this.hopperDownMarkerGeometry,
       ...this.slabGeometries.values(), ...this.stairsGeometries.values().flatMap((list) => list),
     ]);
     this.villagerGroup = new THREE.Group();
@@ -987,6 +1017,7 @@ export class VoxelWorld {
 
   getBlockBoxes(x, y, z, id = this.getBlock(x, y, z), overrideState = null) {
     const shape = BLOCKS[id]?.shape;
+    if (shape === 'rail' || shape === 'broken_rail') return [{ minX: x + 0.0625, minY: y, minZ: z + 0.0625, maxX: x + 0.9375, maxY: y + 0.0625, maxZ: z + 0.9375 }];
     if (shape === 'slab') return [{ minX: x, minY: y, minZ: z, maxX: x + 1, maxY: y + 0.5, maxZ: z + 1 }];
     if (shape === 'stairs') {
       const { facing } = this.getBlockState(x, y, z, overrideState);
@@ -2460,7 +2491,9 @@ export class VoxelWorld {
     for (const { x, y, z, id, state } of shapes) {
       const geometry = BLOCKS[id]?.shape === 'slab' ? this.slabGeometries.get(id)
         : BLOCKS[id]?.shape === 'stairs' ? this.stairsGeometries.get(id)?.[state.facing]
-          : id === BLOCK.FENCE ? this.fenceGeometry : id === BLOCK.FENCE_GATE ? this.fenceGateGeometry : this.trapdoorGeometry;
+          : id === BLOCK.RAIL ? this.railGeometry
+            : id === BLOCK.BROKEN_RAIL ? this.brokenRailGeometry
+              : id === BLOCK.FENCE ? this.fenceGeometry : id === BLOCK.FENCE_GATE ? this.fenceGateGeometry : this.trapdoorGeometry;
       const mesh = new THREE.Mesh(geometry, this.shapeMaterial);
       mesh.position.set(x, y, z);
       if (id === BLOCK.FENCE_GATE) {

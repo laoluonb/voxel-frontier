@@ -8,9 +8,10 @@ import { MonsterManager, MONSTER } from './monsters.js';
 import { SheepManager, SHEEP, ChickenManager, CHICKEN, CowManager, COW, animalCollider } from './animals.js';
 import { ArrowManager } from './projectiles.js';
 import { BoatManager } from './boats.js';
+import { MinecartManager } from './minecarts.js';
 import { createHopperState, sanitizeHopperState, updateHoppers } from './hoppers.js';
 import { createFishingState, castFishing, updateFishing, reelFishing } from './fishing.js';
-import { VILLAGE_QUEST, REBUILD_QUEST_ID, TOWER_QUEST_ID, QUEST_DEFINITIONS, REBUILD_OPTIONS, getActiveQuest, getTrackedQuest, getTrackedQuestObjective, setTrackedQuest, getVillageMineEntrance, getVillageQuestVillage, getVillageQuestStatus, getVillageQuestObjective, acceptVillageQuest, acceptTowerQuest, collectMinerLog, completeTowerQuest, completeVillageQuest, advanceVillageQuest, useExistingIronIngot, chooseVillageRebuild, addQuestLog } from './quest.js';
+import { VILLAGE_QUEST, REBUILD_QUEST_ID, TOWER_QUEST_ID, SUPPLY_QUEST_ID, QUEST_DEFINITIONS, REBUILD_OPTIONS, getActiveQuest, getTrackedQuest, getTrackedQuestObjective, setTrackedQuest, getVillageMineEntrance, getVillageQuestVillage, getVillageQuestStatus, getVillageQuestObjective, acceptVillageQuest, acceptTowerQuest, collectMinerLog, completeTowerQuest, completeVillageQuest, advanceVillageQuest, useExistingIronIngot, chooseVillageRebuild, acceptSupplyQuest, repairSupplySegment, loadSupplyCart, finishSupplyDelivery, completeSupplyQuest, addQuestLog } from './quest.js';
 import { loadWorldLibrary, getWorldSave, saveWorld, createWorldSlot, deleteWorldSlot, setLastPlayedWorld, WorldSaveConflictError, WorldSaveDeletedError } from './saves.js';
 import { createExplorationState, restoreExplorationState, recordExploredChunk, discoverNearbyRuins, buildMapView, getRuinSite } from './exploration.js';
 
@@ -116,6 +117,8 @@ const state = {
   activeTraderKey: null,
   towerEncounterSpawned: false,
   towerEncounterEntity: null,
+  towerRecoveryDropSpawned: false,
+  towerDeliveryError: '',
   anvil: null,
   timeOfDay: 0.34,
   day: 1,
@@ -340,6 +343,7 @@ const sheepManager = new SheepManager(scene, { onDeath: dropSheepLoot });
 const chickenManager = new ChickenManager(scene, { onDeath: dropChickenLoot });
 const cowManager = new CowManager(scene, { onDeath: dropCowLoot });
 const boatManager = new BoatManager(scene);
+const minecartManager = new MinecartManager(scene);
 const arrowManager = new ArrowManager(scene, {
   onRecover: (arrow) => spawnItemDrop('arrow', 1, arrow.position.x, arrow.position.y, arrow.position.z),
   onPlayerHit: (damage, source) => hurtPlayer(damage, '骸骨弓手的箭', source),
@@ -488,6 +492,7 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
   clearItemDrops();
   monsterManager.clear();
   boatManager.clear();
+  minecartManager.clear();
   state.ridingBoat = null;
   state.fishing = createFishingState();
   bobberMesh.visible = false;
@@ -526,6 +531,8 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
   state.activeTraderKey = null;
   state.towerEncounterSpawned = false;
   state.towerEncounterEntity = null;
+  state.towerRecoveryDropSpawned = false;
+  state.towerDeliveryError = '';
   state.craftSlots.fill(null);
   state.craftSize = 2;
   state.timeOfDay = 0.34;
@@ -587,6 +594,7 @@ function createWorld(seedLabel, mode, save = null, preview = false, worldId = nu
   chickenManager.restore(save?.chickens);
   cowManager.restore(save?.cows);
   boatManager.restore(save?.boats);
+  minecartManager.restore(save?.minecarts);
   rescueStuckAnimals();
   if (state.world.ensureVillageMineOre()) state.saveDirty = true;
   state.world.restoreVillageConstructionPreview();
@@ -711,6 +719,7 @@ function finishBackToMenu() {
   chickenManager.clear();
   cowManager.clear();
   boatManager.clear();
+  minecartManager.clear();
   state.ridingBoat = null;
   state.fishing = createFishingState();
   bobberMesh.visible = false;
@@ -1083,13 +1092,15 @@ function updateTarget() {
     ? [sheepManager, chickenManager, cowManager].map((manager) => manager.raycast(camera.position, raycasterDirection)).filter(Boolean).sort((a, b) => a.distance - b.distance)[0] || null
     : null;
   const boatTarget = state.mode === 'survival' ? boatManager.raycast(camera.position, raycasterDirection) : null;
+  const minecartTarget = state.mode === 'survival' ? minecartManager.raycast(camera.position, raycasterDirection) : null;
   const blockTarget = state.world.raycast(camera.position, raycasterDirection, 6);
   const villagerTarget = state.world.raycastVillager(camera.position, raycasterDirection, 6);
   state.target = monsterTarget && (!blockTarget || monsterTarget.distance < blockTarget.distance)
     ? monsterTarget
     : animalTarget && (!blockTarget || animalTarget.distance < blockTarget.distance) ? animalTarget
-      : boatTarget && (!blockTarget || boatTarget.distance < blockTarget.distance) ? boatTarget
-        : villagerTarget && (!blockTarget || villagerTarget.distance < blockTarget.distance) ? villagerTarget : blockTarget;
+      : minecartTarget && (!blockTarget || minecartTarget.distance < blockTarget.distance) ? minecartTarget
+        : boatTarget && (!blockTarget || boatTarget.distance < blockTarget.distance) ? boatTarget
+          : villagerTarget && (!blockTarget || villagerTarget.distance < blockTarget.distance) ? villagerTarget : blockTarget;
   if (state.target?.type === 'block') {
     selectionBox.visible = true;
     selectionBox.position.set(state.target.x + 0.5, state.target.y + 0.5, state.target.z + 0.5);
@@ -1245,6 +1256,18 @@ function hasClearVoxelPath(from, to) {
 function collectItemDrop(drop) {
   const previousCount = drop.count;
   const leftover = state.inventory.addItem(drop.id, previousCount, drop.durability, drop.enchantments);
+  if (drop.id === 'miner_log' && state.mode === 'survival' && leftover < previousCount) {
+    const tower = state.world.quest.quests?.[TOWER_QUEST_ID];
+    if (tower && tower.phase === 'active' && !tower.searched) {
+      tower.searched = true;
+      tower.phase = 'return';
+      addQuestLog(state.world.quest, '在瞭望塔找到矿工日志。日志提到村庄东侧的旧矿道，必须尽快返回原村。', state.day);
+      state.saveDirty = true;
+      refreshHud();
+    }
+    state.towerRecoveryDropSpawned = false;
+    return leftover;
+  }
   if (drop.id !== 'iron_ore' || state.mode !== 'survival') return leftover;
   if (leftover < previousCount) {
     notifyVillageQuestEvent('iron_ore_picked_up');
@@ -1264,6 +1287,7 @@ function updateItemDrops(delta) {
   const pickupTarget = player.position.clone().add(new THREE.Vector3(0, 0.9, 0));
   for (let index = itemDrops.length - 1; index >= 0; index--) {
     const drop = itemDrops[index];
+    if (!state.world.isChunkLoaded(drop.mesh.position.x, drop.mesh.position.z)) continue;
     drop.age += delta;
     const distance = drop.mesh.position.distanceTo(pickupTarget);
     if (!state.survival.dead && drop.age > drop.delay && distance < (drop.grounded ? 1.45 : 1.8) && hasClearVoxelPath(pickupTarget, drop.mesh.position)) {
@@ -1550,6 +1574,10 @@ function placeBlock() {
   }
   if (item.blockId === BLOCK.SAPLING && ![BLOCK.GRASS, BLOCK.DIRT].includes(state.world.getBlock(x, y - 1, z))) {
     toast('树苗需要放置在泥土或草方块上');
+    return;
+  }
+  if (item.blockId === BLOCK.RAIL && !state.world.isSolid(x, y - 1, z)) {
+    toast('铁轨需要放置在固体方块上');
     return;
   }
   if (item.blockId === BLOCK.TRAPDOOR && !state.world.isSolid(x, y - 1, z)) {
@@ -1890,6 +1918,15 @@ function breakBoat(entity) {
 
 function interactBlock() {
   if (!state.target) return false;
+  if (state.target.type === 'minecart') {
+    interactMinecart(state.target.entity);
+    return true;
+  }
+  if (state.inventory.heldItem()?.id === 'minecart' && state.target.type === 'block' && state.target.id === BLOCK.RAIL) {
+    placeMinecart(state.target.x, state.target.y, state.target.z);
+    return true;
+  }
+  if (interactSupplyLine()) return true;
   if (state.target.type === 'boat') {
     enterBoat(state.target.entity);
     return true;
@@ -2161,13 +2198,16 @@ function targetMapSummary() {
   const name = target.type === 'block' ? BLOCKS[target.id]?.name || '方块'
     : target.type === 'monster' ? MONSTER.name
       : target.type === 'villager' ? target.villager.name
-        : target.type === 'boat' ? '木船'
-          : { sheep: '羊', chicken: '鸡', cow: '牛' }[target.entity?.species] || '动物';
+        : target.type === 'minecart' ? '矿车'
+          : target.type === 'boat' ? '木船'
+            : { sheep: '羊', chicken: '鸡', cow: '牛' }[target.entity?.species] || '动物';
   const point = target.type === 'block'
     ? new THREE.Vector3(target.x + 0.5, target.y + 0.5, target.z + 0.5)
     : target.type === 'villager'
       ? new THREE.Vector3(target.villager.x, target.villager.y + 0.9, target.villager.z)
-      : target.entity.position.clone().add(new THREE.Vector3(0, 0.9, 0));
+      : target.type === 'minecart'
+        ? target.entity.group.position.clone().add(new THREE.Vector3(0, 0.5, 0))
+        : target.entity.position.clone().add(new THREE.Vector3(0, 0.9, 0));
   const distance = camera.position.distanceTo(point);
   const height = point.y - camera.position.y;
   return `<strong>准星目标：${name}</strong><span>距离 ${distance.toFixed(1)}m · 高差 ${height >= 0 ? '+' : ''}${height.toFixed(1)}m</span>`;
@@ -2186,22 +2226,39 @@ function openMap() {
   let questTarget = null;
   if (tracked?.entry.id === TOWER_QUEST_ID) {
     questTarget = tracked.entry.phase === 'active' ? tracked.entry.ruin : questVillage;
+  } else if (tracked?.entry.id === SUPPLY_QUEST_ID) {
+    if (tracked.entry.phase === 'active' && tracked.entry.site) {
+      const cart = supplyCart();
+      const broken = tracked.entry.site.broken?.[Math.min(tracked.entry.repairedSegments || 0, (tracked.entry.site.broken?.length || 1) - 1)] || tracked.entry.site.end;
+      questTarget = !tracked.entry.repaired ? { ...broken, y: tracked.entry.site.y }
+        : tracked.entry.cargoLoaded && cart ? { x: cart.group.position.x, y: cart.group.position.y, z: cart.group.position.z }
+          : tracked.entry.site.end;
+    } else questTarget = questVillage;
   } else if (tracked?.entry.id === VILLAGE_QUEST.id && tracked.entry.phase === 'mining') {
     questTarget = getVillageMineEntrance(tracked.entry.worldChanges.mine);
   } else if (tracked?.entry.id === REBUILD_QUEST_ID && tracked.entry.phase === 'active') {
     const status = getVillageQuestStatus(state.inventory, state.world.quest, [...state.furnaces.values()]);
     questTarget = status.ok ? questVillage : tracked.entry.worldChanges.facility;
-  } else questTarget = questVillage;
+  } else if (tracked) questTarget = questVillage;
   const view = buildMapView(state.exploration, state.seedNumber, player.position.x, player.position.z, undefined, (site) => state.world.isRuinSiteValid(site));
+  const targetChunkX = questTarget ? Math.floor(questTarget.x / 16) : null;
+  const targetChunkZ = questTarget ? Math.floor(questTarget.z / 16) : null;
+  const targetOutside = questTarget && (Math.abs(targetChunkX - view.centerX) > view.radius || Math.abs(targetChunkZ - view.centerZ) > view.radius);
+  const edgeX = targetOutside ? clamp(targetChunkX - view.centerX, -view.radius, view.radius) : null;
+  const edgeZ = targetOutside ? clamp(targetChunkZ - view.centerZ, -view.radius, view.radius) : null;
   ui.mapGrid.innerHTML = view.cells.map((cell) => {
-    const questHere = questTarget && Math.floor(questTarget.x / 16) === cell.cx && Math.floor(questTarget.z / 16) === cell.cz;
-    const villageHere = questVillage && Math.floor(questVillage.x / 16) === cell.cx && Math.floor(questVillage.z / 16) === cell.cz;
-    const classes = ['map-cell', cell.explored ? 'explored' : 'unexplored', cell.current ? 'current' : '', cell.ruin ? 'has-ruin' : '', questHere ? 'quest-target' : '', villageHere ? 'quest-village' : ''].filter(Boolean).join(' ');
-    const marker = cell.current ? '你' : questHere ? '!' : villageHere ? '村' : cell.ruin ? cell.ruin.discovered ? '遗' : '?' : cell.explored ? '·' : '';
-    return `<div class="${classes}" title="区块 ${cell.cx}, ${cell.cz}${cell.ruin ? ` · ${cell.ruin.name}` : ''}">${marker}</div>`;
+    const questHere = questTarget && targetChunkX === cell.cx && targetChunkZ === cell.cz;
+    const edgeHere = targetOutside && cell.dx === edgeX && cell.dz === edgeZ;
+    const villageHere = tracked && questVillage && Math.floor(questVillage.x / 16) === cell.cx && Math.floor(questVillage.z / 16) === cell.cz;
+    const classes = ['map-cell', cell.explored ? 'explored' : 'unexplored', cell.current ? 'current' : '', cell.ruin ? 'has-ruin' : '', questHere ? 'quest-target' : '', edgeHere ? 'quest-edge' : '', villageHere ? 'quest-village' : ''].filter(Boolean).join(' ');
+    const marker = cell.current ? '你' : questHere ? '!' : edgeHere ? directionArrow(questTarget.x - player.position.x, questTarget.z - player.position.z) : villageHere ? '村' : cell.ruin ? cell.ruin.discovered ? '遗' : '?' : cell.explored ? '·' : '';
+    return `<div class="${classes}" title="区块 ${cell.cx}, ${cell.cz}${cell.ruin ? ` · ${cell.ruin.name}` : ''}${edgeHere ? ' · 任务目标在图外' : ''}">${marker}</div>`;
   }).join('');
+  const targetDx = questTarget ? questTarget.x - player.position.x : 0;
+  const targetDz = questTarget ? questTarget.z - player.position.z : 0;
+  const targetDy = questTarget ? (questTarget.y ?? player.position.y) - player.position.y : 0;
   ui.mapQuestSummary.innerHTML = questTarget
-    ? `<strong>${tracked?.entry.id === TOWER_QUEST_ID && tracked.entry.phase === 'return' ? '返回村庄' : tracked?.definition.title || '任务目标'}</strong><span>X=${questTarget.x}，Z=${questTarget.z} · ${Math.round(Math.hypot(questTarget.x - player.position.x, questTarget.z - player.position.z))}m${questVillage && questTarget !== questVillage ? ` · 返回村 X=${questVillage.x}，Z=${questVillage.z}` : ''}</span>`
+    ? `<strong>${[TOWER_QUEST_ID, SUPPLY_QUEST_ID].includes(tracked?.entry.id) && tracked.entry.phase === 'return' ? '返回原村' : tracked?.definition.title || '任务目标'}</strong><span>${Math.round(Math.hypot(targetDx, targetDz))}m ${directionArrow(targetDx, targetDz)} · 高差 ${targetDy >= 0 ? '+' : ''}${Math.round(targetDy)}m${targetOutside ? ' · 图外' : ''} · X=${questTarget.x}，Z=${questTarget.z}${questVillage && questTarget !== questVillage ? ` · 返回村 X=${questVillage.x}，Z=${questVillage.z}` : ''}</span>`
     : '<strong>暂无追踪任务</strong><span>按 J 打开任务日志并选择追踪。</span>';
   ui.mapTargetSummary.innerHTML = targetMapSummary();
   ui.mapSummary.innerHTML = view.nearest
@@ -2435,6 +2492,11 @@ function attackMonster() {
   player.attackTimer = held?.tool === 'sword' ? 0.42 : 0.55;
   const manager = target.type === 'monster' ? monsterManager : target.entity.species === 'chicken' ? chickenManager : target.entity.species === 'cow' ? cowManager : sheepManager;
   const result = manager.hit(target.entity, damage, player.position);
+  if (target.entity === state.towerEncounterEntity) {
+    const tower = state.world?.quest?.quests?.[TOWER_QUEST_ID];
+    if (tower) tower.guard = { x: target.entity.position.x, y: target.entity.position.y, z: target.entity.position.z, health: target.entity.health };
+    state.saveDirty = true;
+  }
   spawnParticles(target.entity.position.x, target.entity.position.y + 1, target.entity.position.z, target.type === 'monster' ? '#78965c' : target.entity.species === 'chicken' ? '#f1efe4' : '#e8e4d8', 8);
   playSound('break');
   if (state.mode === 'survival' && held?.type === 'tool' && target.type === 'monster') {
@@ -2858,10 +2920,10 @@ function findTowerRuin(village) {
   const centerX = Math.floor(village.x / (16 * 24));
   const centerZ = Math.floor(village.z / (16 * 24));
   const candidates = [];
-  for (let gz = centerZ - 6; gz <= centerZ + 6; gz++) for (let gx = centerX - 6; gx <= centerX + 6; gx++) {
+  for (let gz = centerZ - 18; gz <= centerZ + 18; gz++) for (let gx = centerX - 18; gx <= centerX + 18; gx++) {
     const site = getRuinSite(state.seedNumber, gx, gz);
     const distance = Math.hypot(site.x - village.x, site.z - village.z);
-    if (distance >= 48 && distance <= 320 && state.world.isRuinSiteValid(site)) candidates.push({ ...site, distance });
+    if (distance >= 48 && distance <= 2048 && state.world.isRuinSiteValid(site)) candidates.push({ ...site, distance });
   }
   candidates.sort((a, b) => a.distance - b.distance);
   for (const site of candidates) {
@@ -2885,24 +2947,81 @@ function grantTowerSupplies() {
   toast(choice === 'blacksmith' ? '铁匠铺补给：铁剑 ×1、火把 ×8' : '仓库补给：面包 ×3、火把 ×8');
 }
 
+function spawnTowerGuard(tower, ruin) {
+  const guard = tower.guard;
+  const position = guard
+    ? new THREE.Vector3(guard.x, guard.y, guard.z)
+    : new THREE.Vector3(ruin.x + 0.5, ruin.y, ruin.z + 2.5);
+  if (!state.world.canEntityFit(position.x, position.y, position.z, 0.3, 1.74)) return false;
+  const entity = monsterManager.spawnAt(position, false);
+  if (!entity) return false;
+  entity.questEncounter = true;
+  entity.health = guard?.health || entity.maxHealth;
+  state.towerEncounterEntity = entity;
+  state.towerEncounterSpawned = true;
+  tower.guard = { x: position.x, y: position.y, z: position.z, health: entity.health };
+  return true;
+}
+
+function ensureTowerLogSource() {
+  const tower = state.world?.quest?.quests?.[TOWER_QUEST_ID];
+  if (!tower || !tower.ruin || tower.rewardClaimed || Math.hypot(player.position.x - tower.ruin.x, player.position.z - tower.ruin.z) > 11) return;
+  const { x, y, z } = tower.ruin;
+  const chest = state.world.getBlock(x, y, z);
+  if (!tower.searched && chest === BLOCK.AIR) {
+    state.world.setBlock(x, y, z, BLOCK.CHEST);
+    state.saveDirty = true;
+    return;
+  }
+  const needsLog = tower.searched && tower.phase === 'return' && state.inventory.countItem('miner_log') === 0;
+  const needsFirstLog = !tower.searched && tower.encounterDefeated && chest !== BLOCK.CHEST;
+  if ((!needsLog && !needsFirstLog) || chest === BLOCK.CHEST || state.towerRecoveryDropSpawned || itemDrops.some((drop) => drop.id === 'miner_log')) return;
+  const offsets = [[0.5, 4.5], [1.5, 4.5], [-0.5, 4.5], [0.5, 5.5]];
+  for (const [dx, dz] of offsets) {
+    const px = x + dx;
+    const pz = z + dz;
+    if (!state.world.canPlayerFit(px, y, pz)) continue;
+    spawnItemDrop('miner_log', 1, Math.floor(px), y, Math.floor(pz));
+    state.towerRecoveryDropSpawned = true;
+    state.saveDirty = true;
+    toast(tower.searched ? '遗失的矿工日志已在塔入口恢复 · 拾取后返回原村' : '中央箱已被占用，矿工日志落在塔入口 · 请拾取', 'info');
+    return;
+  }
+}
+
 function updateTowerEncounter() {
   const tower = state.world?.quest?.quests?.[TOWER_QUEST_ID];
-  if (!tower || tower.phase !== 'active' || tower.encounterDefeated || state.towerEncounterSpawned || !tower.ruin) return;
+  if (!tower || !tower.ruin || !['active', 'return'].includes(tower.phase)) return;
+  ensureTowerLogSource();
+  if (tower.encounterDefeated) return;
   const ruin = tower.ruin;
   if (Math.hypot(player.position.x - ruin.x, player.position.z - ruin.z) > 11) return;
-  const position = new THREE.Vector3(ruin.x + 0.5, ruin.y, ruin.z + 2.5);
-  if (!state.world.canEntityFit(position.x, position.y, position.z, 0.3, 1.74)) return;
-  state.towerEncounterEntity = monsterManager.spawnAt(position, false);
-  if (state.towerEncounterEntity) state.towerEncounterEntity.questEncounter = true;
-  state.towerEncounterSpawned = Boolean(state.towerEncounterEntity);
-  if (state.towerEncounterEntity) toast('瞭望塔守卫出现了 · 用现有武器击败它');
+  if (state.towerEncounterEntity && monsterManager.entities.includes(state.towerEncounterEntity) && Math.hypot(state.towerEncounterEntity.position.x - ruin.x, state.towerEncounterEntity.position.z - ruin.z) > 6) {
+    const guard = tower.guard || { x: ruin.x + 0.5, y: ruin.y, z: ruin.z + 2.5 };
+    state.towerEncounterEntity.position.set(guard.x, guard.y, guard.z);
+    state.towerEncounterEntity.group.position.copy(state.towerEncounterEntity.position);
+    state.towerEncounterEntity.path = [];
+    state.towerEncounterEntity.knockback.set(0, 0, 0);
+  }
+  if (state.towerEncounterSpawned && (!state.towerEncounterEntity || !monsterManager.entities.includes(state.towerEncounterEntity))) {
+    state.towerEncounterSpawned = false;
+    state.towerEncounterEntity = null;
+  }
+  if (!state.towerEncounterSpawned && spawnTowerGuard(tower, ruin)) toast('瞭望塔守卫出现了 · 用现有武器击败它');
 }
 
 function searchTowerChest() {
   const tower = state.world?.quest?.quests?.[TOWER_QUEST_ID];
   const target = state.target;
-  if (!tower || tower.phase !== 'active' || tower.searched || !tower.ruin || target?.type !== 'block' || target.id !== BLOCK.CHEST) return false;
+  if (!tower || !tower.ruin || target?.type !== 'block' || target.id !== BLOCK.CHEST) return false;
   if (target.x !== tower.ruin.x || target.y !== tower.ruin.y || target.z !== tower.ruin.z) return false;
+  if (tower.phase === 'return' && state.inventory.countItem('miner_log') === 0) {
+    const result = collectMinerLog(state.inventory, state.world.quest, state.day, true);
+    toast(result.ok ? '已取回遗失的矿工日志 · 返回原村交付' : result.reason, result.ok ? 'info' : 'error');
+    if (result.ok) { state.saveDirty = true; refreshHotbar(); refreshHud(); }
+    return true;
+  }
+  if (tower.phase !== 'active' || tower.searched) return false;
   if (!tower.encounterDefeated) {
     toast('瞭望塔守卫挡住了宝箱 · 先击败它', 'error');
     return true;
@@ -2915,6 +3034,200 @@ function searchTowerChest() {
     refreshHud();
   }
   return true;
+}
+
+function findSupplyLineSite(village) {
+  if (!village) return null;
+  const directions = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  for (const distance of [64, 72, 80, 96, 112]) for (const [dx, dz] of directions) {
+    const start = { x: village.x + dx * 40, z: village.z + dz * 40 };
+    const end = { x: village.x + dx * distance, z: village.z + dz * distance };
+    let y = 0;
+    for (let step = 40; step <= distance; step++) y = Math.max(y, state.world.terrainHeight(village.x + dx * step, village.z + dz * step));
+    y += 1;
+    let blocked = false;
+    for (let step = 39; step <= distance + 1 && !blocked; step++) for (let side = -1; side <= 1 && !blocked; side++) {
+      const x = village.x + dx * step + dz * side;
+      const z = village.z + dz * step - dx * side;
+      for (let py = y - 1; py <= y + 2; py++) if (state.world.edits.has(`${x},${py},${z}`)) { blocked = true; break; }
+    }
+    if (blocked) continue;
+    state.world.updateChunks(new THREE.Vector3(end.x + 0.5, y, end.z + 0.5), true);
+    if (!state.world.canPlayerFit(end.x + 0.5, y, end.z + 0.5)) continue;
+    const middle = Math.floor((40 + distance) / 2);
+    return {
+      start, end, y, direction: { x: dx, z: dz },
+      broken: [{ x: village.x + dx * middle, z: village.z + dz * middle }, { x: village.x + dx * (middle + 1), z: village.z + dz * (middle + 1) }],
+      chest: { x: end.x + dz, z: end.z - dx },
+    };
+  }
+  return null;
+}
+
+function supplyCart() {
+  const supply = state.world?.quest?.quests?.[SUPPLY_QUEST_ID];
+  return minecartManager.entities.find((entity) => entity.quest && (!supply?.cartId || entity.id === supply.cartId)) || null;
+}
+
+function prepareSupplyLine(village, site) {
+  if (!village || !site) return null;
+  state.world.updateChunks(new THREE.Vector3(site.end.x + 0.5, site.y, site.end.z + 0.5), true);
+  const { dx, dz } = site.direction;
+  const distance = Math.abs(site.end.x - village.x) + Math.abs(site.end.z - village.z);
+  for (let step = 39; step <= distance + 1; step++) for (let side = -1; side <= 1; side++) {
+    const x = village.x + dx * step + dz * side;
+    const z = village.z + dz * step - dx * side;
+    state.world.setBlock(x, site.y - 1, z, BLOCK.STONE_BRICKS);
+    for (let py = site.y; py <= site.y + 2; py++) state.world.setBlock(x, py, z, BLOCK.AIR);
+  }
+  for (let step = 40; step <= distance; step++) {
+    const x = village.x + dx * step;
+    const z = village.z + dz * step;
+    const broken = site.broken.some((cell) => cell.x === x && cell.z === z);
+    state.world.setBlock(x, site.y, z, broken ? BLOCK.BROKEN_RAIL : BLOCK.RAIL);
+  }
+  for (const station of [site.start, site.end]) {
+    state.world.setBlock(station.x, site.y, station.z, BLOCK.RAIL);
+  }
+  state.world.setBlock(site.chest.x, site.y, site.chest.z, BLOCK.CHEST);
+  const cart = minecartManager.spawnAt(site.end.x, site.y, site.end.z, {
+    quest: true,
+    direction: { x: -dx, z: -dz },
+    destination: site.start,
+  });
+  state.world.quest.quests[SUPPLY_QUEST_ID].cartId = cart.id;
+  state.saveDirty = true;
+  return cart;
+}
+
+function ensureSupplyLine() {
+  const supply = state.world?.quest?.quests?.[SUPPLY_QUEST_ID];
+  if (!supply || supply.phase !== 'active' || !supply.site) return;
+  const site = supply.site;
+  if (Math.hypot(player.position.x - site.end.x, player.position.z - site.end.z) > 20 && Math.hypot(player.position.x - site.start.x, player.position.z - site.start.z) > 20) return;
+  for (const cell of site.broken) {
+    if (supply.repaired) {
+      if (state.world.getBlock(cell.x, site.y, cell.z) === BLOCK.AIR) state.world.setBlock(cell.x, site.y, cell.z, BLOCK.RAIL);
+    } else if (state.world.getBlock(cell.x, site.y, cell.z) === BLOCK.AIR) state.world.setBlock(cell.x, site.y, cell.z, BLOCK.BROKEN_RAIL);
+  }
+  if (state.world.getBlock(site.chest.x, site.y, site.chest.z) === BLOCK.AIR) state.world.setBlock(site.chest.x, site.y, site.chest.z, BLOCK.CHEST);
+  if (!supplyCart()) {
+    const cart = minecartManager.spawnAt(site.end.x, site.y, site.end.z, { quest: true, direction: { x: -site.direction.x, z: -site.direction.z }, destination: site.start });
+    supply.cartId = cart.id;
+    state.saveDirty = true;
+  }
+}
+
+function interactSupplyLine() {
+  const supply = state.world?.quest?.quests?.[SUPPLY_QUEST_ID];
+  const target = state.target;
+  if (!supply || supply.phase !== 'active' || !supply.site || target?.type !== 'block') return false;
+  const site = supply.site;
+  if (target.id === BLOCK.BROKEN_RAIL && target.y === site.y && site.broken.some((cell) => cell.x === target.x && cell.z === target.z)) {
+    if (supply.repaired) return true;
+    const cost = state.world.quest.quests[REBUILD_QUEST_ID].choice === 'blacksmith' ? 1 : 2;
+    if (state.inventory.countItem('iron_ingot') < cost) { toast(`维修断轨需要铁锭 ×${cost}`, 'error'); return true; }
+    state.inventory.removeItem('iron_ingot', cost);
+    state.world.setBlock(target.x, target.y, target.z, BLOCK.RAIL);
+    repairSupplySegment(state.world.quest, state.day);
+    state.saveDirty = true;
+    refreshHotbar();
+    toast(supply.repaired ? '断轨已全部修复 · 运输线贯通' : `断轨已修复 ${supply.repairedSegments}/${site.broken.length}`);
+    return true;
+  }
+  if (target.id === BLOCK.CHEST && target.y === site.y && target.x === site.chest.x && target.z === site.chest.z) {
+    if (!supply.repaired) { toast('先修复运输线上的断裂铁轨', 'error'); return true; }
+    if (!supply.cargoLoaded) {
+      const result = loadSupplyCart(state.world.quest, state.day);
+      if (!result.ok) { toast(result.reason, 'error'); return true; }
+      const cart = supplyCart();
+      if (cart) cart.cargo = state.world.quest.quests[REBUILD_QUEST_ID].choice === 'warehouse'
+        ? [{ id: 'bread', count: 4 }, { id: 'coal', count: 3 }]
+        : [{ id: 'iron_ingot', count: 2 }, { id: 'coal', count: 3 }];
+      toast('补给已装车 · 右键任务矿车发回原村');
+    } else toast('补给已经装车 · 右键任务矿车发回原村');
+    state.saveDirty = true;
+    return true;
+  }
+  return false;
+}
+
+function placeMinecart(x, y, z) {
+  if (state.world.getBlock(x, y, z) !== BLOCK.RAIL) { toast('矿车只能放在铁轨上', 'error'); return; }
+  if (minecartManager.entities.some((entity) => entity.cell.x === x && entity.cell.y === y && entity.cell.z === z)) { toast('这里已经有一辆矿车', 'error'); return; }
+  const direction = Math.abs(player.yaw % (Math.PI * 2)) < Math.PI / 4 || Math.abs(player.yaw % (Math.PI * 2)) > Math.PI * 1.75
+    ? { x: 0, z: -1 } : { x: 1, z: 0 };
+  minecartManager.spawnAt(x, y, z, { playerOwned: true, direction });
+  if (state.mode !== 'creative') state.inventory.consumeSelected();
+  state.saveDirty = true;
+  refreshHotbar();
+  playSound('place');
+  toast('矿车已放置 · 右键装货/发车，左键回收');
+}
+
+function interactMinecart(cart) {
+  if (cart.quest) {
+    const supply = state.world.quest.quests[SUPPLY_QUEST_ID];
+    if (!supply || supply.phase !== 'active') return;
+    if (!supply.repaired) { toast('先修复断轨，矿车才能通行', 'error'); return; }
+    if (!supply.cargoLoaded) {
+      const result = loadSupplyCart(state.world.quest, state.day);
+      if (!result.ok) { toast(result.reason, 'error'); return; }
+      cart.cargo = state.world.quest.quests[REBUILD_QUEST_ID].choice === 'warehouse'
+        ? [{ id: 'bread', count: 4 }, { id: 'coal', count: 3 }]
+        : [{ id: 'iron_ingot', count: 2 }, { id: 'coal', count: 3 }];
+      toast('补给已装车 · 再次右键发车');
+    } else if (cart.moving) toast('矿车正在运回原村');
+    else {
+      minecartManager.start(cart, { x: -supply.site.direction.x, z: -supply.site.direction.z });
+      toast('矿车出发 · 沿铁轨返回原村');
+    }
+    state.saveDirty = true;
+    return;
+  }
+  const held = state.inventory.heldStack();
+  if (held && ITEMS[held.id]?.maxStack > 1 && cart.cargo.length < 16) {
+    cart.cargo.push({ id: held.id, count: 1 });
+    state.inventory.consumeSelected();
+    if (!cart.moving) minecartManager.start(cart);
+    toast(`已装载 ${ITEMS[held.id].name}`);
+  } else if (cart.cargo.length) {
+    for (const stack of cart.cargo) {
+      const leftover = state.inventory.addItem(stack.id, stack.count);
+      if (leftover) spillItemStack(stack.id, leftover, player.position.x, player.position.y, player.position.z);
+    }
+    cart.cargo = [];
+    cart.moving = false;
+    cart.autoRun = false;
+    toast('矿车已卸货');
+  } else {
+    cart.moving = !cart.moving;
+    cart.autoRun = cart.moving;
+    toast(cart.moving ? '矿车开始运行' : '矿车已停车');
+  }
+  state.saveDirty = true;
+  refreshHotbar();
+}
+
+function recoverMinecart(cart) {
+  if (!cart || !cart.playerOwned) { toast('任务矿车不能回收', 'error'); return; }
+  if (cart.cargo.length) { toast('请先右键卸下矿车货物', 'error'); return; }
+  if (!state.inventory.canAddItem('minecart', 1)) { toast('背包已满，无法回收矿车', 'error'); return; }
+  minecartManager.removeEntity(cart);
+  state.inventory.addItem('minecart', 1);
+  state.saveDirty = true;
+  refreshHotbar();
+  toast('矿车已回收');
+}
+
+function onMinecartArrive(cart) {
+  if (!cart.quest) return;
+  const result = finishSupplyDelivery(state.world.quest, state.day);
+  if (result.ok) {
+    state.saveDirty = true;
+    toast('补给已运回原村 · 向原村民交付并领取奖励');
+    refreshHud();
+  }
 }
 
 function renderVillageQuest() {
@@ -2939,9 +3252,10 @@ function renderVillageQuest() {
     const blacksmithDamaged = blacksmithMax > 0 && (blacksmithHeld.durability ?? blacksmithMax) < blacksmithMax;
     const canRepair = blacksmithDamaged && state.inventory.countItem('iron_ingot') >= 1 && state.inventory.countItem('cobblestone') >= 2;
     const towerComplete = questState?.quests?.[TOWER_QUEST_ID]?.phase === 'completed';
+    const supplyComplete = questState?.quests?.[SUPPLY_QUEST_ID]?.phase === 'completed';
     $('#village-quest').innerHTML = facility ? `
-      <div class="section-label"><span>${towerComplete ? '第二章 · 失联瞭望塔' : '第一章 · 村庄复兴'}</span><small>已完成</small></div>
-      <div class="quest-card"><div class="quest-copy"><strong>${towerComplete ? '瞭望塔事件已经解决' : facility.type === 'blacksmith' ? '铁匠铺' : '仓库'}</strong><p>${towerComplete ? '矿工日志已交付，村庄与外界恢复联系。可继续自由探索和建设。' : facility.type === 'blacksmith' ? '铁匠铺已经恢复运转。' : '仓库已经恢复运转。'}</p>${warehouseRoute}</div>${facility.type === 'blacksmith' ? `<button data-quest="repair-held"${canRepair ? '' : ' disabled'}>修理手持装备<small>铁锭 ×1 + 圆石 ×2</small></button>` : '<button disabled>章节完成</button>'}</div>${commissions}` : '';
+      <div class="section-label"><span>${supplyComplete ? '第三章 · 矿脉与补给线' : towerComplete ? '第二章 · 失联瞭望塔' : '第一章 · 村庄复兴'}</span><small>已完成</small></div>
+      <div class="quest-card"><div class="quest-copy"><strong>${supplyComplete ? '补给线已经恢复' : towerComplete ? '瞭望塔事件已经解决' : facility.type === 'blacksmith' ? '铁匠铺' : '仓库'}</strong><p>${supplyComplete ? '旧矿脉补给已运回，铁轨与矿车仍可用于玩家自建线路。' : towerComplete ? '矿工日志已交付，村庄与外界恢复联系。可继续自由探索和建设。' : facility.type === 'blacksmith' ? '铁匠铺已经恢复运转。' : '仓库已经恢复运转。'}</p>${warehouseRoute}</div>${facility.type === 'blacksmith' ? `<button data-quest="repair-held"${canRepair ? '' : ' disabled'}>修理手持装备<small>铁锭 ×1 + 圆石 ×2</small></button>` : '<button disabled>章节完成</button>'}</div>${commissions}` : '';
     return;
   }
   if (active.entry.phase !== 'available' && !belongsToVillage) {
@@ -2955,7 +3269,20 @@ function renderVillageQuest() {
   const requirements = status.requirements.map(({ id, count, owned }) => `<span class="${owned >= count ? 'met' : ''}"><img src="${getItemIcon(id)}" alt="">${ITEMS[id].name} <b>${owned} / ${count}</b></span>`).join('');
   let copy = definition.summary;
   let action = '<button data-quest="accept">接受委托</button>';
-  if (entry.id === TOWER_QUEST_ID) {
+  if (entry.id === SUPPLY_QUEST_ID) {
+    if (entry.phase === 'available') {
+      copy = '矿工日志提到了村庄外的旧矿脉。修复断轨，把补给装车运回原村；铁匠铺偏维修，仓库偏装卸。';
+      action = '<button data-quest="accept-supply">接受「矿脉与补给线」</button>';
+    } else if (entry.phase === 'active') {
+      copy = !entry.repaired ? '携带铁锭前往旧矿脉，右键断裂铁轨。铁匠铺路线每段需 1 铁锭，仓库路线每段需 2 铁锭。'
+        : !entry.cargoLoaded ? '断轨已修复。右键旧矿脉的补给箱或任务矿车装载。'
+          : '补给已装车。右键任务矿车发回原村，抵达后回来交付。';
+      action = `<button data-quest="track">${questState.trackedId === SUPPLY_QUEST_ID ? '正在追踪' : '追踪任务'}</button>`;
+    } else if (entry.phase === 'return') {
+      copy = '矿车已经把补给运回原村。交付后获得章节奖励，铁轨和矿车仍归玩家使用。';
+      action = '<button data-quest="complete-supply">交付补给并领取奖励</button>';
+    }
+  } else if (entry.id === TOWER_QUEST_ID) {
     if (entry.phase === 'available') {
       copy = '村长请你前往荒废瞭望塔，寻找失踪矿工留下的日志。铁匠铺与仓库会提供不同的出发补给。';
       action = '<button data-quest="accept-tower">接受「失联瞭望塔」</button>';
@@ -2964,7 +3291,7 @@ function renderVillageQuest() {
       action = `<button data-quest="track">${questState.trackedId === TOWER_QUEST_ID ? '正在追踪' : '追踪任务'}</button>`;
     } else if (entry.phase === 'return') {
       copy = '矿工日志已经找到。返回这座村庄，向原村民交付日志并领取一次性奖励。';
-      action = `<button data-quest="complete-tower"${status.ok ? '' : ' disabled'}>${status.label}</button>`;
+      action = `<button data-quest="complete-tower"${status.ok ? '' : ' disabled'}>${status.label}</button>${state.towerDeliveryError ? `<small class="quest-action-error">${state.towerDeliveryError}</small>` : ''}`;
     }
   } else if (entry.id === VILLAGE_QUEST.id && entry.phase === 'active') {
     copy = status.ok ? '材料齐了！交付后村民会打通矿道。请先制作石镐，木镐无法采下铁矿。' : '矿道入口已标记。凑齐材料后回来交付；下矿前请准备一把石镐。';
@@ -2988,7 +3315,7 @@ function renderVillageQuest() {
   $('#village-quest').innerHTML = `
     <div class="section-label"><span>${definition.chapter} · ${definition.title}</span><small>${entry.phase === 'completed' ? '已完成' : '进行中'}</small></div>
     <div class="quest-card">
-      <div class="quest-copy"><strong>${entry.id === VILLAGE_QUEST.id ? '修好矿道并炼出第一块铁' : entry.id === TOWER_QUEST_ID ? definition.title : optionTitle(entry)}</strong><p>${copy}</p>
+      <div class="quest-copy"><strong>${entry.id === VILLAGE_QUEST.id ? '修好矿道并炼出第一块铁' : [TOWER_QUEST_ID, SUPPLY_QUEST_ID].includes(entry.id) ? definition.title : optionTitle(entry)}</strong><p>${copy}</p>
         <div class="quest-requirements">${requirements}</div>
       </div>
       <div class="quest-actions">${action}</div>
@@ -2997,6 +3324,20 @@ function renderVillageQuest() {
 
 function optionTitle(entry) {
   return entry.id === REBUILD_QUEST_ID && entry.choice ? REBUILD_OPTIONS[entry.choice].name : '选择村庄重建方向';
+}
+
+function repairHeldEquipment() {
+  const held = state.inventory.heldStack();
+  const max = held ? ITEMS[held.id]?.durability || 0 : 0;
+  if (!held || !max) return { ok: false, reason: '手持装备无需修理' };
+  if ((held.durability ?? max) >= max) return { ok: false, reason: '手持装备无需修理' };
+  if (state.inventory.countItem('iron_ingot') < 1 || state.inventory.countItem('cobblestone') < 2) {
+    return { ok: false, reason: '修理需要铁锭 ×1、圆石 ×2' };
+  }
+  held.durability = max;
+  state.inventory.removeItem('iron_ingot', 1);
+  state.inventory.removeItem('cobblestone', 2);
+  return { ok: true };
 }
 
 function executeVillageQuest(action) {
@@ -3010,16 +3351,9 @@ function executeVillageQuest(action) {
       toast('只有任务村庄的铁匠铺能提供修理', 'error');
       return;
     }
-    const held = state.inventory.heldItem();
-    const max = held ? ITEMS[held.id]?.durability || 0 : 0;
-    if (!held || !max || (held.durability ?? max) >= max) { toast('手持装备无需修理', 'error'); return; }
-    if (state.inventory.countItem('iron_ingot') < 1 || state.inventory.countItem('cobblestone') < 2) {
-      toast('修理需要铁锭 ×1、圆石 ×2', 'error');
-      return;
-    }
-    state.inventory.removeItem('iron_ingot', 1);
-    state.inventory.removeItem('cobblestone', 2);
-    held.durability = max;
+    const result = repairHeldEquipment();
+    if (!result.ok) { toast(result.reason, 'error'); return; }
+    toast('装备已修好 · 耐久与附魔均已保留');
   } else if (action === 'accept') {
     if (getActiveQuest(questState)?.entry.phase !== 'available') return;
     const mine = state.world.prepareVillageMine(village);
@@ -3031,21 +3365,42 @@ function executeVillageQuest(action) {
       toast(questReturnLabel(questState), 'error');
       return;
     }
-    if (action === 'accept-tower') {
+    if (action === 'accept-supply') {
+      const supply = questState.quests[SUPPLY_QUEST_ID];
+      if (supply.phase !== 'available') return;
+      const site = findSupplyLineSite(questVillage);
+      if (!site) { toast('没有找到可通行的旧矿脉线路，请稍后再试', 'error'); return; }
+      const result = acceptSupplyQuest(questState, village, site, state.day);
+      if (!result.ok) { toast(result.reason, 'error'); return; }
+      prepareSupplyLine(questVillage, site);
+      toast('已接取「矿脉与补给线」· 旧矿脉线路已标记');
+    } else if (action === 'track') {
+      const active = getActiveQuest(questState);
+      if (!active || !setTrackedQuest(questState, active.entry.id)) return;
+      toast(`已追踪「${active.definition.title}」`);
+    } else if (action === 'complete-supply') {
+      const result = completeSupplyQuest(state.inventory, questState, state.day);
+      if (!result.ok) { toast(result.reason, 'error'); return; }
+      toast('第三章完成 · 补给线已恢复，铁轨与矿车可继续使用');
+    } else if (action === 'accept-tower') {
       const tower = questState.quests[TOWER_QUEST_ID];
       if (tower.phase !== 'available') return;
       const ruin = findTowerRuin(questVillage);
       if (!ruin) { toast('附近没有可通行的瞭望塔遗迹，请稍后再试', 'error'); return; }
       const result = acceptTowerQuest(questState, village, ruin, state.day);
       if (!result.ok) { toast(result.reason, 'error'); return; }
+      state.towerDeliveryError = '';
       grantTowerSupplies();
       toast('已接取「失联瞭望塔」· 出发补给已放入背包');
-    } else if (action === 'track') {
-      if (!setTrackedQuest(questState, TOWER_QUEST_ID)) return;
-      toast('已追踪「失联瞭望塔」');
     } else if (action === 'complete-tower') {
       const result = completeTowerQuest(state.inventory, questState, state.day);
-      if (!result.ok) { toast(result.reason, 'error'); return; }
+      if (!result.ok) {
+        state.towerDeliveryError = result.reason;
+        toast(result.reason, 'error');
+        renderTrade();
+        return;
+      }
+      state.towerDeliveryError = '';
       toast('第二章完成 · 获得绿宝石 ×5、铁锭 ×2');
     } else if (action === 'choose-blacksmith' || action === 'choose-warehouse') {
       const choice = action === 'choose-blacksmith' ? 'blacksmith' : 'warehouse';
@@ -3898,6 +4253,7 @@ function serializeSave() {
     chickens: chickenManager.serialize(),
     cows: cowManager.serialize(),
     boats: boatManager.serialize(),
+    minecarts: minecartManager.serialize(),
     craftSlots: state.craftSlots,
     craftSize: state.craftSize,
     cursor: state.inventory.cursor,
@@ -4165,7 +4521,13 @@ function refreshHud() {
     const status = getVillageQuestStatus(state.inventory, quest, [...state.furnaces.values()]);
     let target = getVillageQuestVillage(quest, village);
     if (entry.id === TOWER_QUEST_ID && entry.phase === 'active') target = entry.ruin;
-    else if (entry.id === VILLAGE_QUEST.id && entry.phase === 'mining') target = getVillageMineEntrance(entry.worldChanges.mine);
+    else if (entry.id === SUPPLY_QUEST_ID && entry.phase === 'active' && entry.site) {
+      const cart = supplyCart();
+      const broken = entry.site.broken?.[Math.min(entry.repairedSegments || 0, (entry.site.broken?.length || 1) - 1)] || entry.site.end;
+      target = !entry.repaired ? { ...broken, y: entry.site.y }
+        : entry.cargoLoaded ? (cart ? { x: cart.group.position.x, y: cart.group.position.y, z: cart.group.position.z } : entry.site.end)
+          : entry.site.end;
+    } else if (entry.id === VILLAGE_QUEST.id && entry.phase === 'mining') target = getVillageMineEntrance(entry.worldChanges.mine);
     else if (entry.id === REBUILD_QUEST_ID && entry.phase === 'active' && !status.ok) target = entry.worldChanges.facility;
     const navigation = target ? ` · ${Math.round(Math.hypot(target.x - player.position.x, target.z - player.position.z))}m ${directionArrow(target.x - player.position.x, target.z - player.position.z)}` : '';
     questInfo.textContent = `${objective.next}${navigation}`;
@@ -4191,6 +4553,12 @@ function updateTargetInfo() {
       info.querySelector('strong').textContent = target.entity.baby ? '绵羊幼崽' : '绵羊';
       info.querySelector('span').textContent = target.entity.baby ? '幼崽 · 约 3 分钟后长大'
         : target.entity.sheared ? '已剪毛 · 约 3 分钟后长毛' : '小麦喂食 · 剪刀剪毛 · 左键攻击';
+    } else if (target.type === 'minecart') {
+      const cart = target.entity;
+      info.querySelector('strong').textContent = cart.quest ? '任务矿车' : '矿车';
+      info.querySelector('span').textContent = cart.quest
+        ? (cart.moving ? '运送中 · 等待抵达原村' : cart.cargo.length ? '右键发车 · 左键无效' : '右键装载补给')
+        : (cart.cargo.length ? `载货 ${cart.cargo.length} 格 · 右键卸货` : cart.moving ? '运行中 · 右键停车' : '右键装货或发车 · 左键回收');
     } else if (target.type === 'boat') {
       info.querySelector('strong').textContent = '木船';
       info.querySelector('span').textContent = state.ridingBoat === target.entity ? 'WASD 驾驶 · Shift 或右键下船' : '右键登船 · 左键收回';
@@ -4212,6 +4580,8 @@ function updateTargetInfo() {
       if (target.id === BLOCK.DOOR) subtitle = state.world.getDoorState(target.x, target.y, target.z).open ? '右键关门' : '右键开门';
       if (target.id === BLOCK.FENCE_GATE) subtitle = state.world.getBlockState(target.x, target.y, target.z).open ? '右键打开栅栏门' : '右键关闭栅栏门';
       if (target.id === BLOCK.TRAPDOOR) subtitle = state.world.getBlockState(target.x, target.y, target.z).open ? '右键关闭活板门' : '右键打开活板门';
+      if (target.id === BLOCK.RAIL) subtitle = '手持矿车右键放置 · 左键挖掘回收';
+      else if (target.id === BLOCK.BROKEN_RAIL) subtitle = '携带铁锭右键修复断轨';
       if (target.id === BLOCK.WHEAT || target.id === BLOCK.POTATO) {
         const mature = state.world.isCropMature(target.x, target.y, target.z);
         const progress = Math.floor(clamp(state.world.getCropGrowth(target.x, target.y, target.z) / CROP_GROWTH_SECONDS, 0, 1) * 100);
@@ -4451,6 +4821,10 @@ function bindEvents() {
         return;
       }
       if (startBowCharge()) return;
+      if (state.target?.type === 'minecart') {
+        recoverMinecart(state.target.entity);
+        return;
+      }
       if (state.target?.type === 'monster' || state.target?.type === 'animal') {
         attackMonster();
         return;
@@ -4593,6 +4967,10 @@ function animate() {
   boatManager.update(delta, state.world, keys, state.gameStarted && !state.paused && !state.modal && !state.survival.dead);
   updatePlayer(delta);
   state.world?.updateChunks(player.position);
+  if (state.world && state.gameStarted && !state.paused && !state.modal) {
+    minecartManager.update(delta, state.world, onMinecartArrive);
+    ensureSupplyLine();
+  }
   if (state.world && state.gameStarted) {
     const cx = Math.floor(player.position.x / CHUNK_SIZE);
     const cz = Math.floor(player.position.z / CHUNK_SIZE);
