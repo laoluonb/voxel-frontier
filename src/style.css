@@ -375,8 +375,12 @@ kbd { font-family: inherit; }
 .quest-objective-location { color: var(--accent); font: 9px ui-monospace, monospace; line-height: 1.7; }
 .quest-objective-requirements { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }
 .quest-objective-requirements span { padding: 4px 7px; border: 1px solid var(--line); color: var(--muted); font-size: 8px; line-height: 1.5; }
-.quest-log-list { display: grid; gap: 8px; }
+.quest-log-list { display: grid; gap: 18px; }
+.quest-chapter h3 { margin: 0 0 8px; color: var(--accent); font-size: 11px; font-weight: 500; letter-spacing: .06em; }
+.quest-chapter { display: grid; gap: 8px; }
 .quest-log-entry { display: grid; grid-template-columns: 74px 1fr; gap: 14px; padding: 13px 15px; border: 1px solid var(--line); background: rgba(255,255,255,.025); }
+.quest-log-entry.completed { opacity: .68; }
+.quest-log-entry button { margin-top: 8px; padding: 5px 9px; border: 1px solid var(--line); background: rgba(212,230,139,.08); color: var(--accent); cursor: pointer; font-size: 9px; }
 .quest-log-entry > span { color: var(--accent); font: 8px ui-monospace, monospace; line-height: 1.8; }
 .quest-log-entry p { margin: 0; color: var(--muted); font-size: 9px; line-height: 1.8; }
 .temporary-exit-card { width: min(500px, 94vw); }
@@ -473,7 +477,11 @@ kbd { font-family: inherit; }
 }
 
 .map-card { width: min(620px, calc(100vw - 32px)); }
-.map-grid { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; margin: 20px 0 16px; }
+#map-target-summary { margin-top: 16px; border-color: rgba(212,230,139,.38); background: rgba(212,230,139,.06); }
+#map-quest-summary { margin-top: 16px; border-color: rgba(232,197,107,.42); background: rgba(232,197,107,.07); }
+.map-cell.quest-target { outline: 2px solid #e8c56b; color: #fff2b8; }
+.map-cell.quest-village { border-color: #8fd0a0; color: #c9f5d4; }
+.map-grid { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; margin: 12px 0; }
 .map-cell { aspect-ratio: 1; display: grid; place-items: center; border: 1px solid #33443c; background: #15241f; color: #73867b; font: 700 13px/1 var(--font); }
 .map-cell.explored { background: #36553b; color: #d8e5c8; }
 .map-cell.unexplored { background: #111b18; color: #40534a; }

@@ -50,7 +50,8 @@ assert.deepEqual(runIronHarvest({ type: 'tool', tool: 'pickaxe', tier: 2 }), { d
 assert.deepEqual(runIronHarvest({ type: 'tool', tool: 'pickaxe', tier: 3 }).events, [], 'iron pickaxes also wait for actual pickup');
 assert.deepEqual(runIronHarvest({ type: 'tool', tool: 'axe', tier: 3 }).drops, [], 'a high-tier wrong tool cannot harvest iron ore');
 assert.match(source, /getVillageQuestVillage\(quest, village\)/, 'HUD navigation prefers the remembered quest village');
-assert.match(source, /村庄 \$\{distance\}m \$\{directionArrow\(dx, dz\)\} · 返回熔炼铁矿/, 'smelting navigation points back to the accepted village');
+assert.match(source, /getTrackedQuestObjective\(state\.inventory, quest, \[\.\.\.state\.furnaces\.values\(\)\], village\)/, 'HUD navigation follows the tracked quest objective');
+assert.match(source, /objective\.next\}\$\{navigation\}/, 'HUD shows the current step with direction and distance');
 assert.match(source, /ensureVillageMineOre\(\)\) state\.saveDirty = true/, 'world loading persists old-save quest ore recovery');
 assert.match(source, /restoreVillageConstructionPreview\(\);/, 'world loading restores the saved rebuild construction preview');
 assert.match(source, /worldChanges\.mine\.oreRecovered = true/, 'a real pickup event prevents repeated ore recovery');
@@ -394,9 +395,9 @@ assert.doesNotMatch(source, /updateVillageQuestProgress\(\)/, 'periodic inventor
 assert.match(source, /data-quest="use-existing-iron"/, 'the quest offers an explicit existing-ingot route');
 assert.match(source, /useExistingIronIngot\(state\.inventory, questState, state\.day\)/, 'the existing-ingot button completes the quest explicitly');
 assert.match(source, /entry\.phase === 'mining'[\s\S]*?矿道已经打通[\s\S]*?entry\.phase === 'smelting'[\s\S]*?炼出第一块铁锭/, 'the quest dialog distinguishes mining from smelting');
-assert.match(source, /getVillageMineEntrance\(activeQuest\.entry\.worldChanges\.mine\)/, 'HUD navigation targets the real mine entrance instead of the underground center');
-assert.match(source, /矿道入口[\s\S]*?红砖拱门/, 'mine navigation identifies the visible brick arch landmark');
-assert.match(source, /矿道封闭 · 回村交付 8 圆石和 2 火把/, 'the sealed-mine phase directs players back to the village');
+assert.match(source, /getVillageMineEntrance\(entry\.worldChanges\.mine\)/, 'HUD navigation targets the real mine entrance instead of the underground center');
+assert.match(source, /getTrackedQuestObjective\(state\.inventory, quest/, 'mine navigation uses the shared tracked objective');
+assert.match(source, /objective\.next\}\$\{navigation\}/, 'the sealed-mine phase keeps direction and distance beside the current step');
 assert.match(source, /key === 'public:warehouse' && !forceStorage[\s\S]*?openWarehouseOrderBoard\(\)/, 'right-clicking the warehouse central chest opens the order board before storage');
 assert.match(source, /仓库订单牌[\s\S]*?还差 \$\{order\.cost - emeralds\} 颗绿宝石/, 'the order board shows remaining emerald costs');
 assert.match(source, /data-open-public-warehouse[\s\S]*?openChest\(facility\.x, facility\.y, facility\.z, true\)/, 'the order board still provides access to public storage');
@@ -442,7 +443,7 @@ const anvilState = {
 };
 const anvilToasts = [];
 let anvilOpens = 0;
-const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'enchantmentField', 'ENCHANTMENTS', 'getPlayerLevel', 'spendPlayerLevels', 'getEnchantBookUpgrade', 'applyEnchantBook', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBoneMeal', 'useBucket', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'keys', 'openHopper', 'openAnvilEnchant', 'sleepInBed', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
+const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'enchantmentField', 'ENCHANTMENTS', 'getPlayerLevel', 'spendPlayerLevels', 'getEnchantBookUpgrade', 'applyEnchantBook', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBoneMeal', 'searchTowerChest', 'useBucket', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'keys', 'openHopper', 'openAnvilEnchant', 'sleepInBed', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
   anvilState,
   { ANVIL: 30 },
   { 30: { interactive: true } },
@@ -453,6 +454,7 @@ const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'ITEMS', 'enchant
   () => true,
   getEnchantBookUpgrade,
   applyEnchantBook,
+  () => false,
   () => false,
   () => false,
   () => false,
@@ -642,9 +644,9 @@ assert.equal(bedActionLabel(0.77), '右键睡到清晨 · 设置重生点', 'dus
 assert.equal(bedActionLabel(0.21), '右键睡到清晨 · 设置重生点', 'early-morning bed targeting explains the sleep action');
 assert.equal(bedActionLabel(0.5), '右键设置重生点', 'daytime bed targeting only promises a respawn point');
 assert.match(source, /if \(target\.id === BLOCK\.BED\) subtitle = bedActionLabel\(state\.timeOfDay\);/, 'the HUD uses the live sleep state for bed actions');
-assert.match(source, /const target = status\.ok \? questVillage : activeQuest\.entry\.worldChanges\.facility;/, 'HUD rebuild navigation uses the village only when delivery is ready');
-assert.match(source, /材料已齐 · 回村右键村民交付重建/, 'HUD explicitly directs ready rebuilds to a villager');
-assert.match(source, /材料未齐 · 绿框内请勿保留个人建筑/, 'HUD keeps incomplete rebuilds at the construction site');
+assert.match(source, /entry\.id === REBUILD_QUEST_ID && entry\.phase === 'active' && !status\.ok\) target = entry\.worldChanges\.facility;/, 'HUD rebuild navigation uses the village only when delivery is ready');
+assert.match(source, /getTrackedQuestObjective\(state\.inventory, quest/, 'HUD rebuild steps come from the shared quest objective');
+assert.match(source, /objective\.next\}\$\{navigation\}/, 'HUD keeps direction and distance beside the current rebuild step');
 assert.match(source, /acceptVillageQuest\(questState, village, state\.day\)/, 'accepting passes the current game day');
 assert.match(source, /chooseVillageRebuild\(questState, choice, state\.day\)/, 'branch selection passes the current game day');
 assert.equal((source.match(/completeVillageQuest\(state\.inventory, questState, state\.day\)/g) || []).length, 2, 'both deliveries pass the current game day');
@@ -654,7 +656,8 @@ assert.match(source, /function returnToRespawn\(\)[\s\S]*?findBedRespawn\(\)[\s\
 assert.match(source, /pause-respawn-btn['"]\)\.addEventListener\('click', returnToRespawn\)/, 'the pause respawn button has its own binding');
 assert.match(source, /respawn-btn['"]\)\.addEventListener\('click', respawnPlayer\)/, 'the death respawn button is wired to respawnPlayer');
 assert.equal((source.match(/\$\('#respawn-btn'\)\.addEventListener/g) || []).length, 1, 'the death respawn button is bound exactly once');
-assert.match(source, /function openQuestLog\(\)[\s\S]*?getVillageQuestObjective\([\s\S]*?quest-current-objective[\s\S]*?questState\.log/, 'the task log renders the current objective before persistent history');
+assert.match(source, /function openQuestLog\(\)[\s\S]*?getTrackedQuestObjective\([\s\S]*?quest-current-objective[\s\S]*?quest-chapter/, 'the task log renders the tracked objective and chapter groups');
+assert.match(source, /data-track-quest="\$\{entry\.id\}"/, 'the task log exposes tracking controls');
 assert.match(source, /还差 \$\{missing\}/, 'the current objective shows exact material deficits');
 assert.match(source, /KeyJ[\s\S]*?openQuestLog\(\)/, 'J opens the task log');
 assert.match(source, /data-commission="\$\{commission\.id\}"/, 'warehouses expose repeatable material commissions');
@@ -1384,6 +1387,7 @@ assert.equal(monsterInputAttacks, 2, 'left-clicking a targeted animal performs m
 const attackFunction = source.slice(source.indexOf('function attackMonster'), source.indexOf('function hurtPlayer'));
 const attackState = {
   mode: 'survival', survival: { dead: false },
+  target: { type: 'monster', distance: 2, entity: { position: new THREE.Vector3(0, 0, -2) } },
   inventory: {
     heldItem: () => ITEMS.stone_sword, selected: 0,
     slots: [{ id: 'stone_sword', count: 1, durability: 132 }],
@@ -1406,6 +1410,48 @@ assert.equal(attackRuntime(), true, 'a stone sword can damage a targeted monster
 assert.deepEqual(attackHits, [6], 'the held sword supplies its defined damage');
 assert.equal(attackState.inventory.slots[0].durability, 131, 'attacking consumes one sword durability');
 assert.equal(attackRuntime(), false, 'the attack cooldown prevents repeated sword swings');
+attackPlayer.attackTimer = 0;
+attackState.target = { type: 'block', id: 1, x: 0, y: 0, z: -1, distance: 1 };
+assert.equal(attackRuntime(), false, 'a wall selected by the reticle blocks melee even if an entity raycast would reach behind it');
+assert.deepEqual(attackHits, [6], 'the hidden monster receives no damage through the wall');
+
+const villageHelperSection = source.slice(source.indexOf('function activeTraderVillage'), source.indexOf('function questReturnLabel'));
+const villageHelperRuntime = new Function('state', 'getVillageQuestVillage', `${villageHelperSection}; return { activeTraderVillage, isVillageQuestVillage };`)(
+  { activeTraderKey: '2,3:0', world: { getVillage: (x, z) => ({ key: `${x},${z}`, x: 149, z: 243 }) } },
+  (quest) => quest?.quests?.repair_village_mine?.village || null,
+);
+assert.deepEqual(villageHelperRuntime.activeTraderVillage(), { key: '2,3', x: 149, z: 243 }, 'the issuing trader resolves to their actual village');
+assert.equal(villageHelperRuntime.isVillageQuestVillage({ quests: { repair_village_mine: { village: { x: 73, z: 25 } } } }, { x: 149, z: 243 }), false, 'an external village is not treated as the quest village');
+const externalQuestState = {
+  world: { quest: { quests: { village_rebuild: { worldChanges: { facility: null } } }, activeId: 'village_rebuild', log: [] } },
+  inventory: { countItem: () => { throw new Error('external delivery must not inspect or consume materials'); } },
+  furnaces: new Map(), day: 2, saveDirty: false,
+};
+const externalQuestRuntime = new Function('state', 'activeTraderVillage', 'getVillageQuestVillage', 'isVillageQuestVillage', 'questReturnLabel', 'toast', 'playSound', 'renderTrade', 'refreshHotbar', 'refreshHud', `${source.slice(source.indexOf('function executeVillageQuest'), source.indexOf('function notifyVillageQuestEvent'))}; return executeVillageQuest;`)(
+  externalQuestState, () => ({ x: 149, z: 243 }), () => ({ x: 73, z: 25 }), () => false, () => '请返回任务村庄', (message) => externalQuestState.message = message,
+  () => {}, () => {}, () => {}, () => {},
+);
+externalQuestRuntime('complete');
+assert.match(externalQuestState.message, /返回任务村庄/, 'external delivery is rejected with a return-village instruction');
+assert.equal(externalQuestState.saveDirty, false, 'rejected external delivery changes no quest or building state');
+
+const targetFunction = source.slice(source.indexOf('function updateTarget()'), source.indexOf('function miningKey'));
+const targetState = { world: null, gameStarted: true, paused: false, modal: null, mode: 'survival' };
+const targetCamera = { position: new THREE.Vector3(), getWorldDirection(direction) { direction.set(0, 0, -1); } };
+const targetSelection = { visible: false, position: new THREE.Vector3() };
+const targetRuntime = new Function('state', 'camera', 'raycasterDirection', 'monsterManager', 'sheepManager', 'chickenManager', 'cowManager', 'boatManager', 'selectionBox', 'crackMesh', 'updateTargetInfo', `${targetFunction}; return updateTarget;`)(
+  targetState, targetCamera, new THREE.Vector3(0, 0, -1),
+  { raycast: () => ({ type: 'monster', distance: 4, entity: { position: new THREE.Vector3() } }) },
+  { raycast: () => ({ type: 'animal', distance: 2, entity: { species: 'sheep', position: new THREE.Vector3() } }) },
+  { raycast: () => null }, { raycast: () => null }, { raycast: () => null },
+  targetSelection, { visible: false }, () => {},
+);
+targetState.world = { raycast: () => ({ type: 'block', distance: 3, x: 0, y: 0, z: -3, id: 1 }), raycastVillager: () => null };
+targetRuntime();
+assert.equal(targetState.target.type, 'animal', 'the nearer sheep is selected when both sheep and monster are in the reticle');
+targetState.world.raycast = () => ({ type: 'block', distance: 1, x: 0, y: 0, z: -1, id: 1 });
+targetRuntime();
+assert.equal(targetState.target.type, 'block', 'the nearer wall hides both animals and monsters from the reticle');
 
 const bowSection = source.slice(source.indexOf('function startBowCharge'), source.indexOf('function attackMonster'));
 const bowShots = [];

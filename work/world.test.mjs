@@ -374,11 +374,21 @@ assert.equal(irrigationWorld.isFarmlandHydrated(10, 80, 10), false, 'dry farmlan
 irrigationWorld.updateCrops(30);
 assert.equal(irrigationWorld.getCropGrowth(2, 81, 2), 30, 'hydrated potatoes grow at full speed');
 assert.equal(irrigationWorld.getCropGrowth(10, 81, 10), 7.5, 'dry potatoes grow at one quarter speed');
+let cropRebuilds = 0;
+const rebuildCropChunk = irrigationWorld.rebuildChunk.bind(irrigationWorld);
+irrigationWorld.rebuildChunk = (cx, cz) => { cropRebuilds++; return rebuildCropChunk(cx, cz); };
+irrigationWorld.updateCrops(10);
+assert.equal(irrigationWorld.getCropStage(2, 81, 2), 1, 'crossing the first potato threshold changes its visual stage');
+assert.ok(cropRebuilds >= 1, 'crossing a crop stage rebuilds the visible mesh immediately');
+const rebuildsBeforeFertilizer = cropRebuilds;
+irrigationWorld.fertilizeCrop(10, 81, 10);
+assert.equal(irrigationWorld.getCropStage(10, 81, 10), 2, 'bone meal moves potatoes directly to the mature visual stage');
+assert.ok(cropRebuilds > rebuildsBeforeFertilizer, 'successful bone meal refreshes the crop mesh before the next frame');
 const potatoSave = irrigationWorld.encodeData();
 const restoredPotato = new VoxelWorld(new THREE.Scene(), 20261128);
 restoredPotato.loadData(potatoSave);
 restoredPotato.updateChunks(new THREE.Vector3(0.5, 80, 0.5), true);
-assert.equal(restoredPotato.getCropGrowth(2, 81, 2), 30, 'potato growth survives save restoration');
+assert.equal(restoredPotato.getCropGrowth(2, 81, 2), 40, 'potato growth survives save restoration');
 assert.equal(restoredPotato.getBlock(2, 81, 2), BLOCK.POTATO, 'potato crops remain planted after restoration');
 
 const conflictWorld = new VoxelWorld(new THREE.Scene(), 20261127);

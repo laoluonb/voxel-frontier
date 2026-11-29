@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { ITEMS, enchantmentField } from '../src/items.js';
+import { ITEMS, Inventory, enchantmentField, splitItemStack, mergeItemDrop } from '../src/items.js';
 import { BLOCK, BLOCKS } from '../src/world.js';
 import { animalCollider } from '../src/animals.js';
 
@@ -61,8 +61,8 @@ const interactionState = {
   saveDirty: false,
 };
 const interactionKeys = new Set(['ShiftLeft']);
-const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'keys', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBoneMeal', 'useBucket', 'placeBlock', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'openHopper', 'openAnvilEnchant', 'sleepInBed', 'toggleDoor', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
-  interactionState, BLOCK, BLOCKS, interactionKeys, () => false, () => false, () => false, () => false, () => false,
+const interactBlock = new Function('state', 'BLOCK', 'BLOCKS', 'keys', 'useHoe', 'usePotato', 'useWheatSeeds', 'useBoneMeal', 'searchTowerChest', 'useBucket', 'placeBlock', 'openTrade', 'openInventory', 'openFurnace', 'openChest', 'openHopper', 'openAnvilEnchant', 'sleepInBed', 'toggleDoor', 'toast', 'playSound', 'refreshHotbar', `${interactSection}; return interactBlock;`)(
+  interactionState, BLOCK, BLOCKS, interactionKeys, () => false, () => false, () => false, () => false, () => false, () => false,
   () => { placements++; }, () => {}, () => {}, () => {}, () => { chestOpens++; }, () => { hopperOpens++; }, () => {}, () => {}, () => {}, () => {}, () => {}, () => {},
 );
 assert.equal(interactBlock(), true);
@@ -182,6 +182,21 @@ assert.equal(useBoneMeal(), true);
 assert.equal(boneMealState.inventory.slots[0].count, 2, 'already mature crops do not consume bone meal');
 boneMealState.target.id = BLOCK.STONE;
 assert.equal(useBoneMeal(), false, 'bone meal ignores non-crop targets');
+
+const armorInventory = new Inventory();
+armorInventory.slots.fill(null);
+const damagedArmor = { id: 'iron_helmet', count: 1, durability: 12, enchantments: { protection: 1 } };
+assert.equal(armorInventory.addItem(damagedArmor.id, 1, damagedArmor.durability, damagedArmor.enchantments), 0);
+assert.deepEqual(armorInventory.slots[0], damagedArmor, 'armor pickup keeps its exact remaining durability and enchantment');
+assert.equal(splitItemStack(damagedArmor.id, 1, 12, damagedArmor.enchantments)[0].durability, 12, 'armor splitting preserves durability');
+const armorDrops = [];
+assert.equal(mergeItemDrop(armorDrops, damagedArmor.id, 1, 12, new THREE.Vector3(), 0, null, null, damagedArmor.enchantments), null);
+armorDrops.push({ ...damagedArmor, position: new THREE.Vector3(0.1, 0, 0) });
+assert.equal(mergeItemDrop(armorDrops, damagedArmor.id, 1, 99, new THREE.Vector3(), 0, null, null, damagedArmor.enchantments), null, 'armor with different durability never merges into a full-damage stack');
+const restoredArmor = new Inventory();
+restoredArmor.fromJSON(JSON.parse(JSON.stringify(armorInventory.toJSON())));
+assert.equal(restoredArmor.slots[0].durability, 12, 'armor durability survives a save round trip');
+assert.deepEqual(restoredArmor.slots[0].enchantments, { protection: 1 }, 'armor enchantment survives a save round trip');
 
 const lootSection = source.slice(source.indexOf('function dropMonsterLoot'), source.indexOf('function dropSheepLoot'));
 const lootDrops = [];

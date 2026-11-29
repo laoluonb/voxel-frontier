@@ -1856,7 +1856,15 @@ export class VoxelWorld {
     if (id !== BLOCK.WHEAT && id !== BLOCK.POTATO) return { ok: false, reason: 'target' };
     if (this.isCropMature(x, y, z)) return { ok: false, reason: 'mature' };
     this.cropGrowth.set(`${x},${y},${z}`, CROP_GROWTH_SECONDS);
+    const [cx, cz] = this.chunkCoords(x, z);
+    if (this.chunks.has(this.chunkKey(cx, cz))) this.rebuildChunk(cx, cz);
     return { ok: true };
+  }
+
+  getCropStage(x, y, z) {
+    const growth = this.getCropGrowth(x, y, z) / CROP_GROWTH_SECONDS;
+    if (this.getBlock(x, y, z) === BLOCK.POTATO) return growth < 0.33 ? 0 : growth < 0.72 ? 1 : 2;
+    return this.isCropMature(x, y, z) ? 1 : 0;
   }
 
   getCropScale(x, y, z) {
@@ -1877,20 +1885,21 @@ export class VoxelWorld {
 
   updateCrops(delta) {
     if (!Number.isFinite(delta) || delta <= 0) return 0;
-    const maturedChunks = new Set();
+    const changedChunks = new Set();
     let matured = 0;
     for (const [key, growth] of this.cropGrowth) {
       if (growth >= CROP_GROWTH_SECONDS) continue;
       const [x, y, z] = key.split(',').map(Number);
+      const previousStage = this.getCropStage(x, y, z);
       const growthRate = this.isFarmlandHydrated(x, y - 1, z) ? 1 : 0.25;
       const next = Math.min(CROP_GROWTH_SECONDS, growth + delta * growthRate);
       this.cropGrowth.set(key, next);
-      if (next < CROP_GROWTH_SECONDS) continue;
+      if (next >= CROP_GROWTH_SECONDS) matured++;
+      if (previousStage === this.getCropStage(x, y, z)) continue;
       const chunkKey = this.chunkKey(...this.chunkCoords(x, z));
-      if (this.chunks.has(chunkKey)) maturedChunks.add(chunkKey);
-      matured++;
+      if (this.chunks.has(chunkKey)) changedChunks.add(chunkKey);
     }
-    for (const chunkKey of maturedChunks) {
+    for (const chunkKey of changedChunks) {
       const [cx, cz] = chunkKey.split(',').map(Number);
       this.rebuildChunk(cx, cz);
     }

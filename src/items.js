@@ -34,6 +34,7 @@ Object.assign(ITEMS, {
   cooked_fish: { id: 'cooked_fish', name: '烤鱼', type: 'food', hunger: 5, saturation: 6, color: '#c08a4d', maxStack: 64 },
   leather: { id: 'leather', name: '皮革', type: 'material', color: '#9a633d', maxStack: 64 },
   book: { id: 'book', name: '书', type: 'material', color: '#b88b58', maxStack: 64 },
+  miner_log: { id: 'miner_log', name: '矿工日志', type: 'material', color: '#d2a45f', maxStack: 1 },
   enchanted_book: { id: 'enchanted_book', name: '附魔书', type: 'material', color: '#8d5bb5', maxStack: 1 },
   boat: { id: 'boat', name: '木船', type: 'material', color: '#9a7046', maxStack: 1 },
   wool: { id: 'wool', name: '羊毛', type: 'material', color: '#e6e2d5', maxStack: 64 },
@@ -329,7 +330,7 @@ export function splitItemStack(id, count, durability = null, enchantments = null
   let remaining = Math.floor(count);
   while (remaining > 0) {
     const amount = Math.min(item.maxStack, remaining);
-    stacks.push({ id, count: amount, durability: item.type === 'tool' ? durability : null, ...enchantmentField(enchantments) });
+    stacks.push({ id, count: amount, durability: item.durability ? durability : null, ...enchantmentField(enchantments) });
     remaining -= amount;
   }
   return stacks;
@@ -346,7 +347,7 @@ export function mergeItemDrop(drops, id, count, durability, position, age = 0, e
   let nearest = Infinity;
   for (const drop of drops) {
     if (drop === excludedDrop || drop.id !== id || drop.count + amount > item.maxStack) continue;
-    if (item.type === 'tool' && (drop.durability !== durability || JSON.stringify(normalizeEnchantments(drop.enchantments)) !== JSON.stringify(normalizeEnchantments(enchantments)))) continue;
+    if (item.durability && (drop.durability !== durability || JSON.stringify(normalizeEnchantments(drop.enchantments)) !== JSON.stringify(normalizeEnchantments(enchantments)))) continue;
     const point = drop.position || drop.mesh?.position || drop;
     const distance = Math.hypot(point.x - position.x, point.y - position.y, point.z - position.z);
     if (distance > ITEM_DROP_MERGE_RADIUS || distance >= nearest) continue;
@@ -384,6 +385,7 @@ export class Inventory {
     for (const stack of this.slots) {
       if (!remaining) break;
       if (stack?.id !== id || stack.count >= item.maxStack) continue;
+      if (item.durability && (stack.durability !== durability || JSON.stringify(normalizeEnchantments(stack.enchantments)) !== JSON.stringify(normalizeEnchantments(enchantments)))) continue;
       const transfer = Math.min(item.maxStack - stack.count, remaining);
       stack.count += transfer;
       remaining -= transfer;
@@ -391,7 +393,7 @@ export class Inventory {
     for (let index = 0; index < this.slots.length && remaining; index++) {
       if (this.slots[index]) continue;
       const transfer = Math.min(item.maxStack, remaining);
-      this.slots[index] = { id, count: transfer, durability: item.type === 'tool' ? durability : null, ...enchantmentField(enchantments) };
+      this.slots[index] = { id, count: transfer, durability: item.durability ? durability : null, ...enchantmentField(enchantments) };
       remaining -= transfer;
     }
     return remaining;

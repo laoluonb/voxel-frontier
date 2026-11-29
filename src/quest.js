@@ -6,6 +6,7 @@ export const VILLAGE_QUEST = Object.freeze({
 });
 
 export const REBUILD_QUEST_ID = 'village_rebuild';
+export const TOWER_QUEST_ID = 'lost_watchtower';
 export const MINE_ENTRANCE_OFFSET = 6;
 
 export function getVillageMineEntrance(mine) {
@@ -25,13 +26,19 @@ export const QUEST_DEFINITIONS = Object.freeze({
     title: '选择村庄重建方向',
     summary: '重建铁匠铺或仓库，让村庄恢复生产与储备能力。',
   },
+  lost_watchtower: {
+    id: TOWER_QUEST_ID,
+    chapter: '第二章 · 失联瞭望塔',
+    title: '失联瞭望塔',
+    summary: '前往荒废瞭望塔寻找矿工日志，并安全返回原村。',
+  },
 });
 
 export const REBUILD_OPTIONS = Object.freeze({
   blacksmith: {
     id: 'blacksmith',
     name: '重建铁匠铺',
-    description: '打开铁匠铺，解锁铁质装备配方，并可用铁锭把石制工具改造成铁制工具。',
+    description: '打开铁匠铺，消耗 1 铁锭和 2 圆石修好手持装备，并可用 1 铁锭把石制工具改造成铁制工具。',
     requirements: { iron_ingot: 3, stone_bricks: 12, planks: 8 },
   },
   warehouse: {
@@ -45,12 +52,14 @@ export const REBUILD_OPTIONS = Object.freeze({
 const QUEST_PHASES = {
   repair_village_mine: ['available', 'active', 'mining', 'smelting', 'completed'],
   village_rebuild: ['locked', 'choice', 'active', 'completed'],
+  lost_watchtower: ['locked', 'available', 'active', 'return', 'completed'],
 };
 
 export function createVillageQuest() {
   return {
     version: 2,
     activeId: VILLAGE_QUEST.id,
+    trackedId: VILLAGE_QUEST.id,
     quests: {
       repair_village_mine: {
         id: VILLAGE_QUEST.id,
@@ -63,7 +72,17 @@ export function createVillageQuest() {
         id: REBUILD_QUEST_ID,
         phase: 'locked',
         choice: null,
+        village: null,
         worldChanges: { facility: null },
+        rewardClaimed: false,
+      },
+      lost_watchtower: {
+        id: TOWER_QUEST_ID,
+        phase: 'locked',
+        village: null,
+        ruin: null,
+        searched: false,
+        encounterDefeated: false,
         rewardClaimed: false,
       },
     },
@@ -127,12 +146,38 @@ export function restoreVillageQuest(data) {
           : null;
         entry.worldChanges.mine = restoreMine(saved.worldChanges?.mine);
         if (!entry.village) entry.village = villageFromMine(entry.worldChanges.mine);
-      } else {
+      } else if (id === REBUILD_QUEST_ID) {
         entry.choice = REBUILD_OPTIONS[saved.choice] ? saved.choice : null;
+        entry.village = Number.isInteger(saved.village?.x) && Number.isInteger(saved.village?.z)
+          ? { x: saved.village.x, z: saved.village.z }
+          : entry.village;
         entry.worldChanges.facility = restoreFacility(saved.worldChanges?.facility);
+        if (!entry.village && entry.worldChanges.facility) {
+          entry.village = { x: entry.worldChanges.facility.x - 30, z: entry.worldChanges.facility.z + 28 };
+        }
+        if (!entry.village) entry.village = quest.quests[VILLAGE_QUEST.id].village;
+      } else {
+        entry.village = Number.isInteger(saved.village?.x) && Number.isInteger(saved.village?.z)
+          ? { x: saved.village.x, z: saved.village.z }
+          : quest.quests[REBUILD_QUEST_ID].village;
+        entry.ruin = saved.ruin && [saved.ruin.x, saved.ruin.y, saved.ruin.z].every(Number.isInteger)
+          ? { id: String(saved.ruin.id || ''), x: saved.ruin.x, y: saved.ruin.y, z: saved.ruin.z, name: '荒废瞭望塔' }
+          : null;
+        entry.searched = saved.searched === true;
+        entry.encounterDefeated = saved.encounterDefeated === true;
       }
     }
     quest.activeId = QUEST_DEFINITIONS[data.activeId] ? data.activeId : null;
+    quest.trackedId = Object.hasOwn(data, 'trackedId')
+      ? (QUEST_DEFINITIONS[data.trackedId] ? data.trackedId : null)
+      : quest.activeId;
+    if (quest.quests[REBUILD_QUEST_ID].phase === 'completed' && quest.quests[TOWER_QUEST_ID].phase === 'locked') {
+      const tower = quest.quests[TOWER_QUEST_ID];
+      tower.phase = 'available';
+      tower.village = quest.quests[REBUILD_QUEST_ID].village;
+      quest.activeId = TOWER_QUEST_ID;
+      quest.trackedId = TOWER_QUEST_ID;
+    }
     if (Array.isArray(data.log)) {
       quest.log = data.log.slice(0, 40).map((entry) => ({
         day: Math.max(1, Number(entry?.day) || 1),
@@ -161,12 +206,26 @@ export function getVillageQuestVillage(questState, nearestVillage = null) {
   if (entry?.village) return entry.village;
   const inferred = villageFromMine(entry?.worldChanges?.mine);
   if (inferred && entry) entry.village = inferred;
-  return inferred || nearestVillage || null;
+  if (inferred) return inferred;
+  const rebuild = getQuestEntry(questState, REBUILD_QUEST_ID);
+  return rebuild?.village || nearestVillage || null;
 }
 
 export function getActiveQuest(questState) {
   const entry = getQuestEntry(questState, questState?.activeId);
   return entry ? { definition: QUEST_DEFINITIONS[entry.id], entry } : null;
+}
+
+export function getTrackedQuest(questState) {
+  const entry = getQuestEntry(questState, questState?.trackedId);
+  return entry && entry.phase !== 'completed' ? { definition: QUEST_DEFINITIONS[entry.id], entry } : null;
+}
+
+export function setTrackedQuest(questState, id) {
+  const entry = getQuestEntry(questState, id);
+  if (!entry || entry.phase === 'completed') return false;
+  questState.trackedId = id;
+  return true;
 }
 
 export function addQuestLog(questState, text, day = 1) {
@@ -229,6 +288,18 @@ export function getVillageQuestStatus(inventory, questState, furnaces = []) {
     };
   }
 
+  if (entry.id === TOWER_QUEST_ID) {
+    if (entry.phase === 'available') return { ok: false, label: '接受委托', reason: '', requirements: [] };
+    if (entry.phase === 'active') return { ok: false, label: '寻找矿工日志', reason: '前往荒废瞭望塔，右键中央宝箱搜寻矿工日志。', requirements: [] };
+    const logs = inventory?.countItem('miner_log') || 0;
+    return {
+      ok: logs > 0,
+      label: logs > 0 ? '交付矿工日志' : '缺少矿工日志',
+      reason: logs > 0 ? '返回接任务的村庄，向原村民交付日志。' : '矿工日志应在瞭望塔中央宝箱中。',
+      requirements: [{ id: 'miner_log', count: 1, owned: logs }],
+    };
+  }
+
   if (entry.phase === 'choice') {
     return { ok: false, label: '选择重建方向', reason: '铁匠铺与仓库只能先重建一个', requirements: [] };
   }
@@ -247,7 +318,7 @@ export function getVillageQuestStatus(inventory, questState, furnaces = []) {
 export function getVillageQuestObjective(inventory, questState, furnaces = [], nearestVillage = null) {
   const active = getActiveQuest(questState);
   if (!active) {
-    return { title: '当前目标', label: '自由探索', next: '第一章已经完成，可继续探索、建设或整理村庄。', location: '跟随 HUD 探索', requirements: [], ready: false };
+    return { title: '当前目标', label: '自由探索', next: '当前章节已经完成，可继续探索、建设或整理村庄。', location: '跟随 HUD 探索', requirements: [], ready: false };
   }
   const { entry, definition } = active;
   const status = getVillageQuestStatus(inventory, questState, furnaces);
@@ -255,8 +326,16 @@ export function getVillageQuestObjective(inventory, questState, furnaces = [], n
   let next = status.reason;
   let target = village;
   let targetLabel = '任务村庄';
-  if (entry.phase === 'available') {
+  if (entry.id === VILLAGE_QUEST.id && entry.phase === 'available') {
     next = '前往村庄，右键村民接取“修复村庄矿道”。';
+  } else if (entry.id === TOWER_QUEST_ID && entry.phase === 'available') {
+    next = '返回原村，右键接取任务的村民接受「失联瞭望塔」。';
+  } else if (entry.id === TOWER_QUEST_ID && entry.phase === 'active') {
+    target = entry.ruin;
+    targetLabel = '荒废瞭望塔';
+    next = '前往瞭望塔，击败拦路怪物并右键中央宝箱搜寻矿工日志。';
+  } else if (entry.id === TOWER_QUEST_ID && entry.phase === 'return') {
+    next = status.ok ? '矿工日志已找到，返回原村向原村民交付。' : '返回瞭望塔中央宝箱寻找矿工日志。';
   } else if (entry.id === VILLAGE_QUEST.id && entry.phase === 'active') {
     next = status.ok ? '材料齐全，返回村庄交付 8 圆石和 2 火把。' : '收集圆石 ×8、火把 ×2，并制作一把石镐。';
   } else if (entry.id === VILLAGE_QUEST.id && entry.phase === 'mining') {
@@ -284,6 +363,17 @@ export function getVillageQuestObjective(inventory, questState, furnaces = [], n
     requirements: status.requirements,
     ready: status.ok,
   };
+}
+
+export function getTrackedQuestObjective(inventory, questState, furnaces = [], nearestVillage = null) {
+  const tracked = getTrackedQuest(questState);
+  if (!tracked) return {
+    title: '当前目标',
+    label: questState?.activeId ? '未追踪' : '自由探索',
+    next: questState?.activeId ? '当前未追踪任务，按 J 打开日志选择追踪，或继续自由探索。' : '章节已经完成，可继续探索、建设或整理村庄。',
+    location: '跟随 HUD 探索', requirements: [], ready: false,
+  };
+  return getVillageQuestObjective(inventory, { ...questState, activeId: tracked.entry.id }, furnaces, nearestVillage);
 }
 
 export function acceptVillageQuest(questState, village = null, day = 1) {
@@ -321,8 +411,12 @@ export function completeVillageQuest(inventory, questState, day = 1) {
   if (!option || !consumeRequirements(inventory, option.requirements)) return { ok: false, reason: '重建材料不足' };
   active.entry.phase = 'completed';
   active.entry.rewardClaimed = true;
-  questState.activeId = null;
-  addQuestLog(questState, `${option.name}已经完成，村庄恢复了新的能力。`, day);
+  const tower = questState.quests[TOWER_QUEST_ID];
+  tower.phase = 'available';
+  tower.village = active.entry.village ? { ...active.entry.village } : tower.village;
+  questState.activeId = TOWER_QUEST_ID;
+  questState.trackedId = TOWER_QUEST_ID;
+  addQuestLog(questState, `${option.name}已经完成。原村村长传来了「失联瞭望塔」的新委托。`, day);
   return { ok: true, nextPhase: 'completed' };
 }
 
@@ -332,6 +426,7 @@ function finishIronChapter(questState, text, day) {
   active.entry.rewardClaimed = true;
   const rebuild = questState.quests[REBUILD_QUEST_ID];
   rebuild.phase = 'choice';
+  rebuild.village = active.entry.village ? { ...active.entry.village } : rebuild.village;
   questState.activeId = REBUILD_QUEST_ID;
   addQuestLog(questState, text, day);
 }
@@ -367,6 +462,52 @@ export function chooseVillageRebuild(questState, choice, day = 1) {
   rebuild.choice = choice;
   rebuild.phase = 'active';
   questState.activeId = REBUILD_QUEST_ID;
+  questState.trackedId = REBUILD_QUEST_ID;
   addQuestLog(questState, `已选择“${REBUILD_OPTIONS[choice].name}”。跟随 HUD 找到施工范围并收集材料。`, day);
+  return { ok: true };
+}
+
+export function acceptTowerQuest(questState, village, ruin, day = 1) {
+  const tower = getQuestEntry(questState, TOWER_QUEST_ID);
+  if (!tower || tower.phase !== 'available' || !tower.village || !ruin) return { ok: false, reason: '当前不能接取瞭望塔委托' };
+  if (tower.village.x !== village?.x || tower.village.z !== village?.z) return { ok: false, reason: '请返回原村接取委托' };
+  tower.phase = 'active';
+  tower.ruin = { id: String(ruin.id), x: ruin.x, y: ruin.y, z: ruin.z, name: '荒废瞭望塔' };
+  tower.searched = false;
+  tower.encounterDefeated = false;
+  tower.rewardClaimed = false;
+  questState.activeId = TOWER_QUEST_ID;
+  questState.trackedId = TOWER_QUEST_ID;
+  addQuestLog(questState, '已接取「失联瞭望塔」。沿 HUD 方向找到瞭望塔，搜寻中央宝箱中的矿工日志。', day);
+  return { ok: true };
+}
+
+export function collectMinerLog(inventory, questState, day = 1) {
+  const tower = getQuestEntry(questState, TOWER_QUEST_ID);
+  if (!tower || tower.phase !== 'active' || tower.searched) return { ok: false, reason: '当前不能搜寻日志' };
+  if (!inventory?.canAddItem('miner_log', 1)) return { ok: false, reason: '背包已满，请先腾出一格再搜寻矿工日志' };
+  if (inventory.addItem('miner_log', 1) !== 0) return { ok: false, reason: '背包空间不足' };
+  tower.searched = true;
+  tower.phase = 'return';
+  addQuestLog(questState, '在瞭望塔中央宝箱中找到矿工日志。日志提到村庄东侧的旧矿道，必须尽快返回原村。', day);
+  return { ok: true };
+}
+
+export function completeTowerQuest(inventory, questState, day = 1) {
+  const tower = getQuestEntry(questState, TOWER_QUEST_ID);
+  if (!tower || tower.phase !== 'return' || tower.rewardClaimed) return { ok: false, reason: '当前不能交付瞭望塔委托' };
+  if ((inventory?.countItem('miner_log') || 0) < 1) return { ok: false, reason: '缺少矿工日志' };
+  const originalSlots = inventory.slots.map((stack) => stack ? { ...stack } : null);
+  inventory.removeItem('miner_log', 1);
+  const leftover = inventory.addItem('emerald', 5) + inventory.addItem('iron_ingot', 2);
+  if (leftover) {
+    inventory.slots = originalSlots;
+    return { ok: false, reason: '背包空间不足，材料未扣除；请腾出奖励空间后再交付' };
+  }
+  tower.phase = 'completed';
+  tower.rewardClaimed = true;
+  questState.activeId = null;
+  questState.trackedId = null;
+  addQuestLog(questState, '矿工日志已交付。瞭望塔事件解决，村庄恢复与外界的联系；第二章完成。', day);
   return { ok: true };
 }

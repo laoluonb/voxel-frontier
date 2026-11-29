@@ -270,7 +270,7 @@ export class MonsterManager {
         material.color.copy(entity.hitTimer > 0 ? new THREE.Color('#e46b5c') : color);
         material.emissive.set(entity.hitTimer > 0 ? '#58170f' : '#000000');
       });
-      if (!night) {
+      if (!night && !entity.questEncounter) {
         const exposed = !world.raycast(entity.position.clone().add(new THREE.Vector3(0, 0.5, 0)), new THREE.Vector3(0, 1, 0), WORLD_RAY_DISTANCE, true);
         if (exposed) {
           this.removeEntity(entity);

@@ -32,7 +32,7 @@ export function getFacingOffset(facing) {
 
 function sameStack(a, b) {
   return a.id === b.id
-    && (ITEMS[a.id]?.type !== 'tool' || a.durability === b.durability)
+    && (!ITEMS[a.id]?.durability || a.durability === b.durability)
     && JSON.stringify(normalizeEnchantments(a.enchantments)) === JSON.stringify(normalizeEnchantments(b.enchantments));
 }
 
