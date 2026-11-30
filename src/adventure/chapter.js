@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { VoxelWorld, BLOCK, CHUNK_SIZE, WORLD_HEIGHT, hash2, hash3 } from './voxel.js';
 import { hashSeed } from './rng.js';
+import { ROUTE_THEME_VERSION } from './config.js';
 
 export const MAP_BOUNDS = Object.freeze({ minX: -72, maxX: 72, minZ: -40, maxZ: 160 });
 export const LANDMARKS = Object.freeze({
@@ -85,6 +86,7 @@ export class ChapterWorld extends VoxelWorld {
   constructor(scene, run) {
     super(scene, 117, 1);
     this.run = run;
+    this.routeTheme = run.themeVersion === ROUTE_THEME_VERSION && run.routeId !== 'mine_line' ? run.routeId : 'mine_line';
     this.terrainSeed = hashSeed(run.seed ?? 117);
     this.waterTimer = 0;
     this.lastDrainStep = Math.floor(run.progress.water.drained / 24);
@@ -106,6 +108,8 @@ export class ChapterWorld extends VoxelWorld {
     const quarry = 1 - smooth(distanceOutsideRect(x, z, 56, 59, 8, 6) / 6);
     ground += (64 - ground) * woods;
     ground += (60 - ground) * quarry;
+    if (this.routeTheme === 'woodland') ground += (terrainNoise(x, z, 11, this.terrainSeed + 91) - 0.5) * 5;
+    if (this.routeTheme === 'quarry') ground = 53 + Math.floor((ground - 53) / 4) * 4;
     const woodlandTrail = 1 - smooth(distanceOutsideRect(x, z, -34, 18, 30, 1) / 10);
     const quarryTrail = 1 - smooth(distanceOutsideRect(x, z, 35, 59, 28, 1) / 10);
     ground += (60 + 4 * smooth((-x - 18) / 28) - ground) * woodlandTrail;
@@ -149,6 +153,10 @@ export class ChapterWorld extends VoxelWorld {
       if (Math.abs(x) >= 23 && x === ox && z === oz) {
         return hash2(gx, gz, this.terrainSeed + 47) < 0.22 ? BLOCK.EMERALD_ORE : BLOCK.IRON_ORE;
       }
+      if (this.routeTheme === 'quarry') {
+        const patch = hash2(x, z, this.terrainSeed + 92);
+        return patch < 0.24 ? BLOCK.COBBLESTONE : patch > 0.82 ? BLOCK.GRAVEL : BLOCK.STONE;
+      }
       return BLOCK.GRASS;
     }
     const group = hash3(Math.floor(x / 3), Math.floor(y / 2), Math.floor(z / 3), this.terrainSeed + 42);
@@ -158,29 +166,41 @@ export class ChapterWorld extends VoxelWorld {
   }
 
   stampWildTrees(put, startX, startZ) {
-    if (this.run.terrainVersion === 0) return;
+    if (this.run.terrainVersion === 0 || this.routeTheme === 'quarry') return;
     const endX = startX + CHUNK_SIZE - 1, endZ = startZ + CHUNK_SIZE - 1;
-    const span = 7;
+    const span = this.routeTheme === 'woodland' ? 6 : 7;
+    const edge = this.routeTheme === 'woodland' ? 3 : 2;
     // Include anchors outside this chunk whose leaves overhang into it.
-    for (let gz = Math.floor((startZ - 2) / span); gz <= Math.floor((endZ + 2) / span); gz++) {
-      for (let gx = Math.floor((startX - 2) / span); gx <= Math.floor((endX + 2) / span); gx++) {
-        if (hash2(gx, gz, this.terrainSeed + 50) > 0.74) continue;
-        const x = gx * span + 2 + Math.floor(hash2(gx, gz, this.terrainSeed + 51) * 3);
-        const z = gz * span + 2 + Math.floor(hash2(gx, gz, this.terrainSeed + 52) * 3);
+    for (let gz = Math.floor((startZ - edge) / span); gz <= Math.floor((endZ + edge) / span); gz++) {
+      for (let gx = Math.floor((startX - edge) / span); gx <= Math.floor((endX + edge) / span); gx++) {
+        if (hash2(gx, gz, this.terrainSeed + 50) > (this.routeTheme === 'woodland' ? 0.9 : 0.74)) continue;
+        const x = gx * span + 2 + Math.floor(hash2(gx, gz, this.terrainSeed + 51) * Math.max(1, span - 4));
+        const z = gz * span + 2 + Math.floor(hash2(gx, gz, this.terrainSeed + 52) * Math.max(1, span - 4));
         if (!this.isWildTerrain(x, z) || Math.abs(x) > MAP_BOUNDS.maxX - 3 || z < MAP_BOUNDS.minZ + 3 || z > MAP_BOUNDS.maxZ - 3) continue;
         if ((Math.abs(x) < 24 && z >= LEGACY_MIN_Z - 2 && z <= LEGACY_MAX_Z + 2) ||
             onSideTrail(x, z, 3) || insideLandmark(x, z, 2)) continue;
         const ground = this.terrainHeight(x, z);
         if (this.wildStone(x, ground, z, ground) !== BLOCK.GRASS) continue;
-        const trunk = 3 + Math.floor(hash2(gx, gz, this.terrainSeed + 53) * 3);
-        for (let dy = -1; dy <= 1; dy++) {
-          const radius = dy === 1 ? 1 : 2;
-          for (let dz = -radius; dz <= radius; dz++) for (let dx = -radius; dx <= radius; dx++) {
-            if ((Math.abs(dx) === radius && Math.abs(dz) === radius) || ground + trunk + dy <= this.terrainHeight(x + dx, z + dz)) continue;
-            put(x + dx, ground + trunk + dy, z + dz, BLOCK.LEAVES);
+        const trunk = this.routeTheme === 'woodland' ? 5 + Math.floor(hash2(gx, gz, this.terrainSeed + 53) * 3) : 3 + Math.floor(hash2(gx, gz, this.terrainSeed + 53) * 3);
+        if (this.routeTheme === 'woodland') {
+          for (let dy = 2; dy <= trunk + 2; dy++) {
+            const radius = Math.max(0, Math.floor((trunk + 3 - dy) / 2));
+            for (let dz = -radius; dz <= radius; dz++) for (let dx = -radius; dx <= radius; dx++) {
+              if (Math.abs(dx) === radius && Math.abs(dz) === radius && radius > 0) continue;
+              if (ground + dy <= this.terrainHeight(x + dx, z + dz)) continue;
+              put(x + dx, ground + dy, z + dz, BLOCK.LEAVES);
+            }
+          }
+        } else {
+          for (let dy = -1; dy <= 1; dy++) {
+            const radius = dy === 1 ? 1 : 2;
+            for (let dz = -radius; dz <= radius; dz++) for (let dx = -radius; dx <= radius; dx++) {
+              if ((Math.abs(dx) === radius && Math.abs(dz) === radius) || ground + trunk + dy <= this.terrainHeight(x + dx, z + dz)) continue;
+              put(x + dx, ground + trunk + dy, z + dz, BLOCK.LEAVES);
+            }
           }
         }
-        for (let dy = 1; dy <= trunk; dy++) put(x, ground + dy, z, BLOCK.LOG);
+        for (let dy = 1; dy <= trunk; dy++) put(x, ground + dy, z, dy === 1 && this.routeTheme === 'woodland' ? BLOCK.COBBLESTONE : BLOCK.LOG);
       }
     }
   }
@@ -193,14 +213,20 @@ export class ChapterWorld extends VoxelWorld {
       const ground = this.terrainHeight(x, z);
       if (this.wildStone(x, ground, z, ground) !== BLOCK.GRASS) continue;
       const scatter = hash2(x, z, this.terrainSeed + 74);
-      if (scatter < 0.016 && hash2(x, z, this.terrainSeed + 76) > 0.52) put(x, ground + 1, z, BLOCK.LEAVES);
+      if (this.routeTheme === 'quarry') {
+        if (scatter < 0.045) {
+          put(x, ground + 1, z, BLOCK.COBBLESTONE);
+          if (scatter < 0.018) put(x, ground + 2, z, BLOCK.STONE);
+        } else if (scatter > 0.975) put(x, ground + 1, z, BLOCK.IRON_ORE);
+      } else if (scatter < 0.016 && hash2(x, z, this.terrainSeed + 76) > 0.52) put(x, ground + 1, z, BLOCK.LEAVES);
       else if (scatter > 0.982 && hash2(x, z, this.terrainSeed + 77) > 0.57) put(x, ground + 1, z, BLOCK.STONE);
     }
   }
 
   stampLandmarks(put, box) {
     if (this.run.terrainVersion === 0) return;
-    const trails = [LANDMARKS.woodland, LANDMARKS.quarry];
+    const trails = this.routeTheme === 'woodland' ? [LANDMARKS.woodland]
+      : this.routeTheme === 'quarry' ? [LANDMARKS.quarry] : [LANDMARKS.woodland, LANDMARKS.quarry];
     for (const { x: destinationX, z } of trails) {
       const startX = destinationX < 0 ? -3 : 5;
       const endX = destinationX + Math.sign(destinationX) * 7;
@@ -211,11 +237,13 @@ export class ChapterWorld extends VoxelWorld {
       }
     }
     for (const [x, z, material] of [[-7, 16, BLOCK.LOG], [-18, 20, BLOCK.LOG], [12, 57, BLOCK.STONE_BRICKS], [18, 61, BLOCK.STONE_BRICKS]]) {
+      if (this.routeTheme === 'woodland' && x > 0 || this.routeTheme === 'quarry' && x < 0) continue;
       const floor = this.terrainHeight(x, z);
       box(x, floor + 1, z, x, floor + 3, z, material);
       put(x, floor + 4, z, BLOCK.TORCH);
     }
 
+    if (this.routeTheme !== 'quarry') {
     // The pine clearing has a shallow pool and an open shelter built from timber.
     for (let z = 9; z <= 13; z++) for (let x = -62; x <= -53; x++) {
       const floor = woodlandPondFloor(x, z);
@@ -241,7 +269,9 @@ export class ChapterWorld extends VoxelWorld {
       }
       box(x, floor + 1, z, x, floor + height, z, BLOCK.LOG);
     }
+    }
 
+    if (this.routeTheme !== 'woodland') {
     // The quarry has exposed stepped walls and a timber frame framing its walkable cut.
     for (const sign of [-1, 1]) for (let x = 47; x <= 66; x++) {
       const wallZ = 59 + 6 * sign;
@@ -259,6 +289,61 @@ export class ChapterWorld extends VoxelWorld {
       box(x, 65, 57, x, 65, 61, BLOCK.PLANKS);
     }
     for (let z = 55; z <= 63; z++) put(64, this.terrainHeight(64, z) + 1, z, BLOCK.RAIL);
+    }
+  }
+
+  stampRouteTheme(put, box) {
+    if (this.routeTheme === 'mine_line') return;
+    const woodland = this.routeTheme === 'woodland';
+    const campFloor = woodland ? BLOCK.PATH : BLOCK.GRAVEL;
+    box(-12, 60, -18, 12, 60, 12, campFloor);
+    for (let z = 14; z <= 72; z++) for (let x = -5; x <= 5; x++) {
+      if (x !== 0) put(x, 60, z, woodland ? BLOCK.GRASS : BLOCK.GRAVEL);
+    }
+    for (let z = 104; z <= 113; z++) for (let x = -16; x <= 16; x++) {
+      if (Math.abs(x) > 12) put(x, 57, z, woodland ? BLOCK.GRASS : BLOCK.GRAVEL);
+    }
+    box(-7, 61, 72, 7, 72, 88, BLOCK.AIR);
+    box(-12, 59, 89, 12, 72, 104, BLOCK.AIR);
+    if (woodland) {
+      for (const x of [-11, 11]) for (const z of [-15, -9, -3, 4, 9]) {
+        box(x, 61, z, x, 65, z, BLOCK.LOG);
+        box(x - 2, 64, z - 2, x + 2, 67, z + 2, BLOCK.LEAVES);
+      }
+      for (const x of [-12, 12]) for (let z = 89; z <= 104; z += 5) {
+        box(x, 62, z, x, 66, z, BLOCK.LOG);
+        box(x - 1, 65, z - 1, x + 1, 68, z + 1, BLOCK.LEAVES);
+      }
+      box(-12, 53, 72, -12, 60, 88, BLOCK.STONE_BRICKS);
+      box(12, 53, 72, 12, 60, 88, BLOCK.STONE_BRICKS);
+      box(-12, 61, 72, -12, 61, 88, BLOCK.GRASS);
+      box(12, 61, 72, 12, 61, 88, BLOCK.GRASS);
+    } else {
+      for (let z = -15; z <= 8; z += 5) for (const x of [-10, 10]) {
+        box(x, 61, z, x, 62 + (z + 15) % 3, z, BLOCK.COBBLESTONE);
+      }
+      box(-10, 61, -15, -6, 64, -12, BLOCK.STONE_BRICKS);
+      box(6, 61, -15, 10, 63, -9, BLOCK.STONE_BRICKS);
+      box(9, 61, -7, 9, 70, -7, BLOCK.LOG);
+      box(5, 70, -7, 13, 70, -7, BLOCK.PLANKS);
+      box(12, 68, -7, 12, 69, -7, BLOCK.FENCE);
+      for (const sign of [-1, 1]) {
+        for (let x = 9; x <= 15; x++) {
+          const top = 54 + Math.floor((x - 9) / 2) * 2;
+          for (let z = 72; z <= 104; z++) {
+            if (z >= 89 && z <= 92 || x <= 10 && z >= 83 && z <= 94) continue;
+            box(sign * x, 53, z, sign * x, top, z, x < 12 ? BLOCK.COBBLESTONE : BLOCK.STONE);
+            if ((x === 10 || x === 14) && z % 9 === 0) put(sign * x, top + 1, z, BLOCK.IRON_ORE);
+          }
+        }
+      }
+      box(-15, 58, 106, -6, 58, 116, BLOCK.GRAVEL);
+      box(7, 58, 106, 15, 58, 116, BLOCK.GRAVEL);
+      box(-15, 59, 106, -15, 63, 116, BLOCK.COBBLESTONE);
+      box(15, 59, 106, 15, 63, 116, BLOCK.COBBLESTONE);
+      box(-14, 59, 119, -14, 66, 119, BLOCK.LOG);
+      box(-16, 66, 117, -11, 66, 121, BLOCK.PLANKS);
+    }
   }
 
   getSpawn() {
@@ -333,7 +418,7 @@ export class ChapterWorld extends VoxelWorld {
         const height = Math.round(edgeHeight + rise * hills);
         for (let y = WILD_BEDROCK_Y; y < height; y++) put(x, y, z, BLOCK.STONE);
         put(x, height, z, BLOCK.GRASS);
-        if (distance > 3 && distance < 35 && lx > 0 && lx < CHUNK_SIZE - 1 && lz > 0 && lz < CHUNK_SIZE - 1
+        if (this.routeTheme !== 'quarry' && distance > 3 && distance < 35 && lx > 0 && lx < CHUNK_SIZE - 1 && lz > 0 && lz < CHUNK_SIZE - 1
             && (x + 1001) % 5 === 0 && (z + 1001) % 5 === 0 && hash2(x, z, this.terrainSeed + 88) < 0.36) {
           for (let y = 1; y <= 4; y++) put(x, height + y, z, BLOCK.LOG);
           for (let dy = 3; dy <= 6; dy++) {
@@ -364,6 +449,7 @@ export class ChapterWorld extends VoxelWorld {
     this.stampWaterGate(put, box);
     this.stampMine(put, box);
     this.stampDock(put, box);
+    this.stampRouteTheme(put, box);
     this.carveRoute(put);
     this.stampRunState(put);
 

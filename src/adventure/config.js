@@ -1,5 +1,39 @@
 export const MAP_ID = 'abandoned-mine-line';
 export const MAP_VERSION = 1;
+export const ROUTE_THEME_VERSION = 1;
+export const EXPEDITION_MAPS = Object.freeze({
+  mine_line: {
+    id: 'mine_line', name: '废弃矿运线', tag: '标准远征', description: '铁路、水闸矿洞与装卸站，完整体验矿运线。', color: '#e7c56f', levelOffset: 0, enemyMix: null, finalBoss: null,
+    environment: { daySky: '#bbd9dd', nightSky: '#253952', dayFog: '#c5dde0', nightFog: '#405673', groundLight: '#665744', exposure: 1.04 },
+    hero: ['第一章 · 废弃矿运线', '矿灯熄灭之后，<br><em>铁轨仍在等你。</em>', '补给营地 · 松影林地 · 旧石料场 · 水闸矿洞 · 装卸站'],
+  },
+  woodland: {
+    id: 'woodland', name: '松影林地', tag: '林地路线', description: '穿越密林、浅池与露天林谷，巡轨者和华子橙镇守路线。', color: '#83d6bd', levelOffset: 1, enemyMix: 'rail_patrol', finalBoss: 'hanako', landmark: 'woodland',
+    environment: { daySky: '#91b59b', nightSky: '#172e2a', dayFog: '#b4c9aa', nightFog: '#334f46', groundLight: '#34513b', exposure: 1.02 },
+    hero: ['林地路线 · 松影林地', '松风穿过旧轨，<br><em>林谷深处有人等候。</em>', '密林营地 · 松林栈道 · 浅池营地 · 沉林矿谷 · 林间货场'],
+    zones: { railway: ['松林栈道', '林地'], mine: ['沉林矿谷', '露天矿谷'], dock: ['林间货场', '林地'] },
+    encounters: {
+      camp: [['rail_walker', -7.5, 61, 15.5], ['rail_walker', 7.5, 61, 15.5]],
+      rail_a: [['rail_walker', 0.5, 61, 24.5], ['rail_walker', -2.5, 61, 30.5], ['rail_walker', 2.5, 61, 35.5]],
+      rail_b: [['rail_walker', 0.5, 61, 49.5], ['dock_brute', 2.5, 61, 64.5], ['rail_walker', -2.5, 61, 55.5]],
+      mine: [['gate_warden', -1.5, 54, 96.5], ['rail_walker', 2.5, 54, 100.5], ['gate_warden', -2.5, 54, 101.5]],
+      dock: [['dock_brute', -7.5, 59, 118.5], ['dock_brute', 7.5, 59, 121.5], ['rail_walker', 0.5, 59, 124.5]],
+    },
+  },
+  quarry: {
+    id: 'quarry', name: '旧石料场', tag: '高危路线', description: '裸露岩层、阶梯矿坑与石场吊架，守卫和巨像盘踞其中。', color: '#c39af2', levelOffset: 2, enemyMix: 'gate_wardens', finalBoss: 'colossus', landmark: 'quarry',
+    environment: { daySky: '#c2b39a', nightSky: '#292a35', dayFog: '#d0c1a7', nightFog: '#4b4955', groundLight: '#5d5348', exposure: 0.98 },
+    hero: ['高危路线 · 旧石料场', '岩层已经挖空，<br><em>巨像仍在采场深处。</em>', '采石营地 · 石场运输线 · 露天矿坑 · 阶梯岩壁 · 石场装卸台'],
+    zones: { railway: ['石场运输线', '采场'], mine: ['露天矿坑', '下层采场'], dock: ['石场装卸台', '采场'] },
+    encounters: {
+      camp: [['gate_warden', -7.5, 61, 15.5], ['dock_brute', 7.5, 61, 15.5]],
+      rail_a: [['gate_warden', 0.5, 61, 24.5], ['dock_brute', -2.5, 61, 30.5], ['gate_warden', 2.5, 61, 35.5]],
+      rail_b: [['dock_brute', 0.5, 61, 49.5], ['gate_warden', 2.5, 61, 64.5], ['dock_brute', -2.5, 61, 55.5]],
+      mine: [['dock_brute', -1.5, 54, 96.5], ['gate_warden', 2.5, 54, 100.5], ['dock_brute', -2.5, 54, 101.5]],
+      dock: [['dock_brute', -7.5, 59, 118.5], ['gate_warden', 7.5, 59, 121.5], ['dock_brute', 0.5, 59, 124.5]],
+    },
+  },
+});
 export const EASY_MODE = true;
 export const SAFE_ZONE = Object.freeze({ minX: -12, maxX: 12, minZ: -18, maxZ: 12 });
 export function isSafeZone(x, z) {
@@ -32,7 +66,7 @@ export const WEAPONS = Object.freeze({
   bow: { id: 'bow', name: '短弓', kind: 'bow', damage: 26, range: 28, cooldown: 0.65, draw: 0.32, color: '#b78b55' },
   crystal_pistol: { id: 'crystal_pistol', name: '晶石手炮', kind: 'gun', damage: 21, range: 32, cooldown: 0.3, magazine: 8, reload: 1.25, color: '#79d9d1' },
   crystal_rifle: { id: 'crystal_rifle', name: '连发晶枪', kind: 'gun', damage: 15, range: 36, cooldown: 0.16, magazine: 18, reload: 1.7, pierce: 1, color: '#a48bea' },
-  shield: { id: 'shield', name: '铁盾', kind: 'shield', color: '#8b969a' },
+  shield: { id: 'shield', name: '盾牌', kind: 'shield', color: '#8b969a' },
 });
 
 export const UPGRADES = Object.freeze([
@@ -69,6 +103,13 @@ export const MERCHANT_STOCK = Object.freeze([
   { id: 'crystal_round', name: '晶石弹', count: 18, cost: 14, limit: 3 },
   { id: 'bread', name: '应急口粮', count: 3, cost: 10, limit: 2 },
   { id: 'medkit', name: '医疗晶', count: 2, cost: 18, limit: 2 },
+  { id: 'bow', name: '短弓', count: 1, cost: 24, limit: 1, delivery: 'shared', durability: 385 },
+  { id: 'iron_sword', name: '铁剑', count: 1, cost: 20, limit: 1, delivery: 'shared', durability: 251 },
+  { id: 'shield', name: '盾牌', count: 1, cost: 16, limit: 1, delivery: 'shared', durability: 336 },
+  { id: 'iron_helmet', name: '铁头盔', count: 1, cost: 22, limit: 1, delivery: 'shared', durability: 136 },
+  { id: 'iron_chestplate', name: '铁胸甲', count: 1, cost: 30, limit: 1, delivery: 'shared', durability: 241 },
+  { id: 'iron_leggings', name: '铁护腿', count: 1, cost: 26, limit: 1, delivery: 'shared', durability: 196 },
+  { id: 'iron_boots', name: '铁靴子', count: 1, cost: 18, limit: 1, delivery: 'shared', durability: 197 },
   { id: 'rifle_case', name: '连发晶枪', count: 1, cost: 55, limit: 1, unlock: 'rifle_case' },
 ]);
 

@@ -4,17 +4,57 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#101918" />
-  <title>方境 · 主城</title>
+  <title>方境 · 启程</title>
 </head>
 <body>
   <div id="hub-canvas"></div>
   <iframe id="scene-frame" class="hidden" title="方境场景" allow="pointer-lock; fullscreen"></iframe>
-  <div id="loading-screen" class="loading-screen">正在点亮主城…</div>
-  <div id="hub-ui" class="hub-ui">
+  <div id="loading-screen" class="loading-screen">正在铺开世界…</div>
+  <section id="landing-screen" class="landing-screen">
+    <header class="landing-header">
+      <div class="brand-lockup"><div class="brand-cube" aria-hidden="true"><i></i><i></i><i></i></div><div><strong>方境</strong><small>VOXEL FRONTIER</small></div></div>
+      <div class="landing-version"><i></i> 1.19.0 · WEB EDITION</div>
+    </header>
+    <main class="landing-main">
+      <p class="landing-eyebrow">每一块，都由你定义</p>
+      <h1>把想象，<br /><em>堆成世界。</em></h1>
+      <p class="landing-copy">穿过山村、村庄与深层洞穴，采集资源、合成工具，在昼夜交替之间建造属于你的像素家园。</p>
+      <div class="landing-select-label"><span>选择探索者</span><small>角色决定开局武器与技能</small></div>
+      <div id="landing-character-cards" class="landing-characters"></div>
+      <div class="landing-actions">
+        <button type="button" data-landing="enter" class="landing-primary">进入主城 <span>→</span></button>
+        <span>共享背包 · 自动存档</span>
+      </div>
+      <div class="journey-grid">
+        <article class="journey-card">
+          <span class="journey-icon">生</span>
+          <div><strong>生存世界</strong><small id="survival-status">尚未创建世界</small></div>
+          <button type="button" data-landing="survival">开始旅程</button>
+        </article>
+        <article class="journey-card">
+          <span class="journey-icon expedition">征</span>
+          <div><strong>废弃矿运线</strong><small id="expedition-status">尚未开始远征</small></div>
+          <button type="button" data-landing="expedition">查看远征</button>
+        </article>
+      </div>
+    </main>
+    <footer class="landing-footer">
+      <span>WASD 移动 · 空格跳跃 · Ctrl 冲刺 · Shift 潜行 · E 交互/背包</span>
+      <span>THREE.JS · WEB EDITION</span>
+    </footer>
+  </section>
+  <div id="hub-ui" class="hub-ui hidden">
     <div class="hub-top"><strong>方境主城</strong><span>安全区 · 生存向导 / 远征官 / 兑换商</span></div>
+    <button id="hub-inventory-btn" class="hub-inventory-btn" type="button">E · 背包</button>
+    <div id="hub-character" class="hub-character">
+      <div class="hub-character-heading"><span>当前角色</span><button id="hub-character-change" type="button">切换</button></div>
+      <div class="hub-character-name"><strong id="hub-character-name">岚砾</strong><small id="hub-character-title">岩盾守卫</small></div>
+      <div class="hub-health-row"><span>生命</span><i><b id="hub-health-fill"></b></i><strong id="hub-health-text">140 / 140</strong></div>
+      <div class="hub-character-stats"><span id="hub-character-speed">移速 5.2</span><span id="hub-character-skill">碎岩盾击 · 7s</span></div>
+    </div>
     <div class="crosshair"></div>
     <div id="hub-prompt" class="hub-prompt hidden"></div>
-    <div class="hub-help">WASD 移动 · 空格跳跃 · Ctrl 冲刺 · Shift 潜行 · 鼠标环顾 · E 交谈</div>
+    <div class="hub-help">WASD 移动 · 空格跳跃 · Ctrl 冲刺 · Shift 潜行 · 鼠标环顾 · E 交谈/背包 · B 兑换</div>
     <div id="hub-coords" class="hub-coords">0 / 61 / 12</div>
   </div>
   <section id="hub-modal" class="hub-modal hidden">

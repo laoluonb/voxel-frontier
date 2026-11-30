@@ -108,17 +108,20 @@ export class BossController {
     return BOSS_PROFILES[this.kind];
   }
 
-  spawn(variation = 'shift_lanes', kind = 'hanako', announce = true) {
+  spawn(variation = 'shift_lanes', kind = 'hanako', announce = true, level = 1) {
     if (this.group && !this.entity?.dead) return false;
     if (this.group) this.clear();
     this.kind = kind === 'colossus' ? 'colossus' : 'hanako';
+    this.level = Math.max(1, Math.floor(Number(level) || 1));
+    this.damageScale = 1 + (this.level - 1) * 0.08;
     const { name, maxHp, spawnZ, hitbox } = this.profile;
+    const scaledMaxHp = Math.round(maxHp * (1 + (this.level - 1) * 0.12));
     this.variation = variation;
     this.group = makeBossMesh(this.kind);
     this.group.position.set(0, 59, spawnZ);
     this.scene.add(this.group);
     this.entity = {
-      id: `boss-${this.kind}`, kind: this.kind, name, hp: maxHp, maxHp, hitbox, elite: true, dead: false,
+      id: `boss-${this.kind}`, kind: this.kind, name, hp: scaledMaxHp, maxHp: scaledMaxHp, hitbox, elite: true, dead: false,
       position: this.group.position, group: this.group,
     };
     this.state = 'idle';
@@ -212,7 +215,7 @@ export class BossController {
   }
 
   strike(amount, source, attack, blockable) {
-    this.callbacks.onDamage?.(amount, source, `${this.profile.name}${attack}`, { blockable, bossKind: this.kind });
+    this.callbacks.onDamage?.(Math.round(amount * this.damageScale), source, `${this.profile.name}${attack}`, { blockable, bossKind: this.kind });
   }
 
   damageSweep(player) {
@@ -356,7 +359,7 @@ export class BossController {
 
   serialize() {
     return {
-      spawned: Boolean(this.group), kind: this.kind, hp: this.entity?.hp ?? this.profile.maxHp, phase: this.phase || 1,
+      spawned: Boolean(this.group), kind: this.kind, hp: this.entity?.hp ?? this.profile.maxHp, maxHp: this.entity?.maxHp ?? this.profile.maxHp, level: this.level || 1, phase: this.phase || 1,
       state: this.state, timer: this.timer, attackIndex: this.attackIndex,
       activeLane: this.activeLane, variation: this.variation,
       position: this.group ? this.group.position.toArray() : [0, 59, this.profile.spawnZ],
@@ -368,12 +371,12 @@ export class BossController {
   restore(data) {
     this.clear();
     if (!data?.spawned) return;
-    this.spawn(data.variation || 'shift_lanes', data.kind, false);
+    this.spawn(data.variation || 'shift_lanes', data.kind, false, data.level || 1);
     const hp = Number.isFinite(data.hp) ? data.hp : NaN;
     this.entity.dead = data.state === 'defeated' || hp === 0;
     this.entity.hp = this.entity.dead ? 0 : Number.isFinite(hp)
-      ? clamp(Math.ceil(!data.kind ? hp * this.profile.maxHp / 220 : hp), 1, this.profile.maxHp)
-      : this.profile.maxHp;
+      ? clamp(Math.ceil(!data.kind ? hp * this.entity.maxHp / 220 : hp), 1, this.entity.maxHp)
+      : this.entity.maxHp;
     this.phase = this.profile.twoPhases && data.phase === 2 ? 2 : 1;
     if (this.entity.dead) {
       this.state = 'defeated';

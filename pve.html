@@ -15,12 +15,12 @@
 
   <main id="landing-screen" class="landing-screen">
     <header class="landing-header">
-      <div class="brand-lockup"><span class="brand-mark">方</span><div><strong>方境</strong><small>VOXEL FRONTIER · ROGUELIKE</small></div></div>
+      <div class="brand-lockup"><div class="brand-cube" aria-hidden="true"><i></i><i></i><i></i></div><div><strong>方境</strong><small>VOXEL FRONTIER · ROGUELIKE</small></div></div>
     </header>
     <section class="landing-hero">
-      <p class="eyebrow">第一章 · 废弃矿运线</p>
-      <h1>矿灯熄灭之后，<br /><em>铁轨仍在等你。</em></h1>
-      <p class="hero-copy">补给营地 · 松影林地 · 旧石料场 · 水闸矿洞 · 装卸站</p>
+      <p id="landing-map-eyebrow" class="eyebrow">第一章 · 废弃矿运线</p>
+      <h1 id="landing-map-title">矿灯熄灭之后，<br /><em>铁轨仍在等你。</em></h1>
+      <p id="landing-map-copy" class="hero-copy">补给营地 · 松影林地 · 旧石料场 · 水闸矿洞 · 装卸站</p>
       <div class="landing-actions">
         <button id="start-btn" class="primary-button">开始探索</button>
         <button id="continue-btn" class="secondary-button">继续本局</button>
@@ -31,7 +31,7 @@
       <div class="section-label"><span>选择探索者</span></div>
       <div id="character-cards" class="character-cards"></div>
     </section>
-    <footer class="landing-footer"><span>方境 · 1.18.6</span></footer>
+    <footer class="landing-footer"><span>方境 · 1.19.0</span></footer>
   </main>
 
   <section id="hud" class="hud hidden">
@@ -39,7 +39,8 @@
       <div class="zone-line"><strong id="zone-name">补给营地</strong><span id="floor-name">地表</span><time id="world-time">08:00</time></div>
       <div class="objective-line"><span>当前目标</span><strong id="objective-text">清理营地</strong></div>
     </div>
-    <div class="minimap-wrap"><canvas id="minimap" width="172" height="232" aria-label="地图"></canvas><div class="minimap-legend"><span class="map-main">矿运线</span><span class="map-side">支路</span></div></div>
+    <div class="minimap-wrap"><canvas id="minimap" width="172" height="232" aria-label="地图"></canvas><div class="minimap-legend"><span id="map-legend-main" class="map-main">矿运线</span><span class="map-side">支路</span></div></div>
+    <div id="wave-status" class="wave-status hidden"><span id="wave-label">波次</span><strong id="wave-count"></strong><i><b id="wave-progress"></b></i></div>
     <div id="boss-bar" class="boss-bar hidden"><div><strong id="boss-name"></strong><span id="boss-text"></span></div><i><b id="boss-fill"></b></i></div>
     <div id="crosshair" class="crosshair"><i></i><i></i><i></i><i></i></div>
     <div id="interact-prompt" class="interact-prompt hidden"></div>
@@ -47,30 +48,49 @@
       <div class="health-row"><span>生命</span><i><b id="health-fill"></b></i><strong id="health-text">100 / 100</strong></div>
       <div class="shield-row"><span>护盾</span><i><b id="shield-fill"></b></i></div>
       <div class="xp-row"><strong id="player-level">Lv.1</strong><i><b id="xp-fill"></b></i><span id="xp-text">0 / 40 XP</span></div>
-      <div class="character-line"><strong id="character-name">岚砾</strong><button id="skill-btn" type="button"><b id="skill-label"></b><span id="skill-cooldown">就绪</span></button></div>
+      <div class="character-line"><strong id="character-name">岚砾</strong><button id="skill-btn" type="button"><b id="skill-label"></b><span id="skill-cooldown">就绪</span><small id="skill-range">范围 6m</small></button></div>
     </div>
     <div class="adventure-bottom-right">
-      <div class="weapon-line"><strong id="weapon-name">铁剑</strong><span id="fire-cooldown">就绪</span><span id="ammo-display" class="hidden">8 / 36</span><span id="reload-display" class="hidden">装填</span><span id="coin-display">◈ 0</span></div>
-      <div class="control-hint">WASD 移动 · 空格跳跃 · Ctrl 冲刺 · Shift 潜行 · 左键攻击/拉弓 · 右键交互/放置 · E 背包 · Q 技能 · R 装填 · Tab 换人</div>
+      <div class="weapon-line"><strong id="weapon-name">铁剑</strong><span id="offhand-display">副手 盾牌</span><span id="difficulty-display">难度 Lv.1</span><span id="fire-cooldown">就绪</span><span id="ammo-display" class="hidden">8 / 36</span><span id="reload-display" class="hidden">装填</span><span id="coin-display">◈ 0</span></div>
+      <div class="control-hint">WASD 移动 · 空格跳跃 · Ctrl 冲刺 · Shift 潜行 · 左键攻击/拉弓 · 右键副手 · 滚轮切枪 · E 背包 · F 切换副手 · B 回收/商店 · Q 技能 · R 装填 · Tab 换人</div>
     </div>
     <div id="toast-stack" class="toast-stack"></div>
   </section>
 
-  <section id="pause-screen" class="modal-overlay hidden"><div class="adventure-card pause-card"><p class="eyebrow">EXPLORATION PAUSED</p><h2>矿灯暂歇</h2><p id="save-status" role="status"></p><button id="pause-resume" class="primary-button">继续探索</button><button id="manual-save" class="secondary-button">保存本局</button><button id="checkpoint-btn" class="secondary-button">回到检查点</button><button id="abandon-expedition" class="secondary-button">放弃远征并回城</button><button id="pause-return" class="secondary-button">返回标题</button></div></section>
+  <section id="pause-screen" class="modal-overlay hidden"><div class="adventure-card pause-card"><p class="eyebrow">EXPLORATION PAUSED</p><h2>矿灯暂歇</h2><p id="save-status" role="status"></p><button id="pause-resume" class="primary-button">继续探索</button><button id="pause-character-btn" class="secondary-button">切换角色</button><button id="manual-save" class="secondary-button">保存本局</button><button id="checkpoint-btn" class="secondary-button">回到检查点</button><button id="abandon-expedition" class="secondary-button">放弃远征并回城</button><button id="pause-return" class="secondary-button">返回标题</button></div></section>
 
   <section id="inventory-screen" class="modal-overlay hidden">
-    <div class="adventure-card inventory-card">
-      <button id="inventory-close" class="close-button" aria-label="关闭背包">×</button>
-      <h2>背包</h2>
-      <div class="inventory-grid">
-        <button data-slot="0">1 · 铁剑</button><button data-slot="1">2 · 短弓</button><button data-slot="2">3 · 晶石手炮</button>
-        <button data-slot="3">4 · 连发晶枪</button><button data-slot="4">5 · 挖掘与建造</button><button data-slot="5">6 · 医疗晶</button><button data-slot="6">7 · 水桶</button>
+    <div class="inventory-panel">
+      <header class="inventory-header">
+        <div><p class="eyebrow">INVENTORY & CRAFTING</p><h2>背包</h2></div>
+        <div class="inventory-header-right"><span>共享背包 · 与生存世界互通</span><button id="inventory-close" aria-label="关闭背包">×</button></div>
+      </header>
+      <div class="inventory-layout">
+        <div class="inventory-main">
+          <section class="crafting-section">
+            <div class="section-label"><span>合成网格</span><small>从右侧配方手册选择</small></div>
+            <div class="crafting-row">
+              <div id="craft-grid" class="craft-grid"></div>
+              <div class="craft-arrow">→</div>
+              <div id="craft-output" class="craft-output"></div>
+            </div>
+            <div class="craft-selected"><span id="selected-recipe-name">橡木木板</span><button id="craft-selected-btn">合成</button></div>
+          </section>
+          <div class="section-label inventory-label"><span>物品栏</span><small>生存与远征共用</small></div>
+          <div id="shared-inventory-grid" class="inventory-grid"></div>
+          <div class="inventory-footer">
+            <div id="shared-armor-grid" class="armor-grid" aria-label="装备槽位"></div>
+            <div id="shared-offhand-slot" class="offhand-slot" aria-label="副手槽位"></div>
+            <div class="cursor-item"><span>手持</span><div id="held-item-preview"></div></div>
+            <button id="inventory-done-btn" type="button">完成</button>
+          </div>
+        </div>
+        <aside class="recipe-book">
+          <div class="section-label"><span>配方手册</span><small id="recipe-count">4 个配方</small></div>
+          <div id="recipe-list" class="recipe-list"></div>
+          <div id="recipe-detail" class="recipe-detail"></div>
+        </aside>
       </div>
-      <h3>共享背包 · 与生存世界互通</h3><div id="shared-bag" class="shared-bag"></div>
-      <h3>远征资源</h3>
-      <div id="materials-list" class="materials-list"></div>
-      <h3>合成</h3><div id="recipe-list" class="inventory-grid recipe-list"></div>
-      <p id="craft-status" role="status"></p>
     </div>
   </section>
 

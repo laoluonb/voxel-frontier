@@ -45,6 +45,22 @@ export class CombatSystem {
     this.dashTimer = 0;
     this.dashDirection = new THREE.Vector3();
     this.boss = null;
+    this.difficultyLevel = 1;
+  }
+
+  setDifficulty(level) {
+    this.difficultyLevel = Math.max(1, Math.floor(Number(level) || 1));
+    const hpScale = 1 + (this.difficultyLevel - 1) * 0.12;
+    const damageScale = 1 + (this.difficultyLevel - 1) * 0.08;
+    for (const enemy of this.enemies) {
+      const definition = ENCOUNTERS[enemy.type];
+      if (!definition || enemy.dead) continue;
+      const previousMax = enemy.maxHp;
+      enemy.maxHp = Math.round(definition.hp * hpScale);
+      enemy.hp = Math.max(1, Math.min(enemy.maxHp, enemy.hp * enemy.maxHp / previousMax));
+      enemy.damage = Math.round(definition.damage * damageScale);
+      enemy.speed = definition.speed * (1 + (this.difficultyLevel - 1) * 0.015);
+    }
   }
 
   setBoss(boss) {
@@ -68,6 +84,8 @@ export class CombatSystem {
   spawnEnemy(type, position, id = null, room = null) {
     const definition = ENCOUNTERS[type];
     if (!definition) return null;
+    const hpScale = 1 + (this.difficultyLevel - 1) * 0.12;
+    const damageScale = 1 + (this.difficultyLevel - 1) * 0.08;
     const model = createEnemyModel(type, this.nextId * 2.39);
     const { group } = model;
     group.position.copy(position);
@@ -77,10 +95,10 @@ export class CombatSystem {
       type,
       room: ROOM_IDS.includes(room) ? room : null,
       name: definition.name,
-      hp: definition.hp,
-      maxHp: definition.hp,
-      damage: definition.damage,
-      speed: definition.speed,
+      hp: Math.round(definition.hp * hpScale),
+      maxHp: Math.round(definition.hp * hpScale),
+      damage: Math.round(definition.damage * damageScale),
+      speed: definition.speed * (1 + (this.difficultyLevel - 1) * 0.015),
       elite: definition.elite === true,
       position: position.clone(),
       group,
@@ -245,6 +263,30 @@ export class CombatSystem {
     return true;
   }
 
+  offhandAttack(player, camera, run) {
+    const weapon = WEAPONS[run.offhand];
+    if (!weapon || weapon.kind === 'shield' || run.cooldowns.offhand > 0 || run.reload) return false;
+    if (weapon.kind === 'gun' && run.ammoReserve <= 0) return false;
+    const direction = camera.getWorldDirection(new THREE.Vector3());
+    run.cooldowns.offhand = weapon.kind === 'melee' ? 0.8 : weapon.kind === 'bow' ? 0.9 : 1;
+    if (weapon.kind === 'bow') {
+      const mesh = new THREE.Mesh(arrowGeometry, new THREE.MeshBasicMaterial({ color: '#d8c89c' }));
+      mesh.position.copy(camera.position).addScaledVector(direction, 0.45);
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), direction);
+      this.scene.add(mesh);
+      this.projectiles.push({ mesh, velocity: direction.multiplyScalar(22), damage: weapon.damage * run.statsMods.rangedDamage * 0.75, life: 2.2, pierce: run.statsMods.pierce });
+    } else {
+      const hits = this.visibleHits(camera.position, direction, weapon.range);
+      if (weapon.kind === 'gun') run.ammoReserve--;
+      for (const hit of hits) {
+        const damage = weapon.kind === 'gun' ? weapon.damage * run.statsMods.crystalDamage : weapon.damage * run.statsMods.meleeDamage;
+        this.damageEnemy(hit.enemy, damage * 0.75 * (hit.enemy.elite ? run.statsMods.bossDamage : 1));
+      }
+    }
+    this.callbacks.onSound?.('melee');
+    return true;
+  }
+
   useSkill(player, camera, run) {
     if (run.cooldowns.skill > 0) return false;
     const character = CHARACTERS[run.characterId];
@@ -252,22 +294,29 @@ export class CombatSystem {
     const cooldown = character.cooldown * run.statsMods.cooldown * talentCooldown;
     run.cooldowns.skill = cooldown;
     run.cooldowns.dash = cooldown;
+    let skillData;
     if (character.skill === 'guard') {
       run.shield = Math.min(60, run.shield + 35);
       this.counterWindow = 2.2;
+      let affected = 0;
       for (const enemy of [...this.enemies]) if (enemy.position.distanceTo(player.position) < 6) {
         enemy.frozen = Math.max(enemy.frozen, 1.8);
         this.damageEnemy(enemy, 14 * run.statsMods.meleeDamage, { freeze: run.flags.counterFrost });
+        affected++;
       }
+      skillData = { position: player.position.clone(), radius: 6, affected };
     } else if (character.skill === 'dash') {
       this.dashDirection.copy(camera.getWorldDirection(new THREE.Vector3())); this.dashDirection.y = 0; this.dashDirection.normalize();
       this.dashTimer = 0.22;
+      skillData = { position: player.position.clone(), direction: this.dashDirection.clone(), distance: 3.3 };
     } else {
       const healing = (38 + run.statsMods.healBonus) * (run.statsMods.healing || 1);
       const before = run.hp;
       run.hp = Math.min(run.maxHp, run.hp + healing);
       if (run.flags.overflowShield && run.hp > before) run.shield = Math.min(60, run.shield + (run.hp - before));
+      skillData = { position: player.position.clone(), radius: 3, amount: run.hp - before };
     }
+    this.callbacks.onSkill?.(character.skill, skillData);
     this.callbacks.onSound?.('skill');
     return true;
   }
@@ -317,6 +366,7 @@ export class CombatSystem {
 
   update(delta, player, camera, run) {
     run.cooldowns.fire = Math.max(0, run.cooldowns.fire - delta);
+    run.cooldowns.offhand = Math.max(0, run.cooldowns.offhand - delta);
     run.cooldowns.skill = Math.max(0, run.cooldowns.skill - delta);
     run.cooldowns.dash = Math.max(0, run.cooldowns.dash - delta);
     this.counterWindow = Math.max(0, this.counterWindow - delta);

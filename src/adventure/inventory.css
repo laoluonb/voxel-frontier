@@ -1,0 +1,67 @@
+#inventory-screen{--faint:#637061;--si-accent:#d4e68b;z-index:40;padding:24px;background:rgba(4,10,7,.64);backdrop-filter:blur(8px)}
+#inventory-screen .inventory-panel{width:min(1040px,96vw);max-height:92vh;overflow:auto;border:1px solid rgba(228,237,216,.17);background:var(--panel);box-shadow:0 35px 110px rgba(0,0,0,.48)}
+#inventory-screen .inventory-header{position:sticky;top:0;z-index:3;display:flex;align-items:center;justify-content:space-between;padding:22px 26px 19px;border-bottom:1px solid var(--line);background:rgba(17,25,22,.97)}
+#inventory-screen .inventory-header h2{margin:6px 0 0;font-size:24px;font-weight:650;letter-spacing:-.03em}
+#inventory-screen .inventory-header-right{display:flex;align-items:center;gap:18px}
+#inventory-screen .inventory-header-right>span{color:var(--faint);font-size:9px}
+#inventory-screen .inventory-header-right button{width:32px;height:32px;border:1px solid var(--line);color:var(--muted);background:transparent;font-size:22px;line-height:1}
+#inventory-screen .inventory-header-right button:hover{color:var(--accent);border-color:rgba(212,230,139,.35)}
+#inventory-screen .inventory-layout{display:grid;grid-template-columns:minmax(0,1fr) 318px}
+#inventory-screen .inventory-main{padding:23px 26px 24px;border-right:1px solid var(--line)}
+#inventory-screen .section-label{display:flex;align-items:center;justify-content:space-between;margin-bottom:13px}
+#inventory-screen .section-label>span{color:#dce5d4;font-size:10px;font-weight:600;letter-spacing:.05em}
+#inventory-screen .section-label small{color:var(--faint);font-size:8px}
+#inventory-screen .crafting-section{padding-bottom:21px;border-bottom:1px solid var(--line)}
+#inventory-screen .crafting-row{display:flex;align-items:center;gap:19px}
+#inventory-screen .craft-grid{display:grid;grid-template-columns:repeat(2,50px);gap:4px}
+#inventory-screen .craft-grid .slot,#inventory-screen .craft-output .slot{width:50px;height:50px}
+#inventory-screen .craft-arrow{color:#6d7c6c;font-size:24px}
+#inventory-screen .craft-output{padding:5px;border:1px solid rgba(212,230,139,.22);background:rgba(212,230,139,.035)}
+#inventory-screen .craft-output .slot{border-color:rgba(212,230,139,.16);background:rgba(212,230,139,.04)}
+#inventory-screen .craft-selected{display:flex;align-items:center;justify-content:space-between;min-height:34px;margin-top:13px;padding:0 10px;background:rgba(255,255,255,.025)}
+#inventory-screen .craft-selected span{color:var(--muted);font-size:9px}
+#inventory-screen .craft-selected button{padding:6px 10px;border:1px solid rgba(212,230,139,.22);color:var(--accent);background:rgba(212,230,139,.05);font-size:8px}
+#inventory-screen .craft-selected button:hover:not(:disabled){background:rgba(212,230,139,.12)}
+#inventory-screen .inventory-label{margin-top:21px}
+#inventory-screen .inventory-grid{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:4px}
+#inventory-screen .slot{position:relative;display:grid;place-items:center;aspect-ratio:1;min-width:0;padding:0;overflow:visible;border:1px solid rgba(226,236,213,.1);background:rgba(4,10,7,.3);transition:border-color .12s,background .12s;user-select:none}
+#inventory-screen .slot:hover{border-color:rgba(212,230,139,.4);background:rgba(212,230,139,.07)}
+#inventory-screen .slot.empty:hover{border-color:rgba(226,236,213,.16);background:rgba(255,255,255,.025)}
+#inventory-screen .slot.selected{border-color:var(--si-accent);background:rgba(212,230,139,.13);box-shadow:inset 0 0 0 1px rgba(212,230,139,.2)}
+#inventory-screen .slot img{width:72%;height:72%;object-fit:contain;image-rendering:pixelated;pointer-events:none;filter:drop-shadow(0 3px 2px rgba(0,0,0,.25))}
+#inventory-screen .slot-count{position:absolute;right:4px;bottom:2px;color:#f0f2e8;font:650 10px ui-monospace,monospace;text-shadow:1px 1px 0 #000,-1px -1px 0 #000;pointer-events:none}
+#inventory-screen .slot-number{position:absolute;left:4px;top:2px;color:var(--faint);font:7px ui-monospace,monospace;pointer-events:none}
+#inventory-screen .durability-track{position:absolute;left:5px;right:5px;bottom:3px;height:2px;background:#202921}
+#inventory-screen .durability-track span{display:block;height:100%;background:var(--si-accent)}
+#inventory-screen .inventory-footer{display:flex;align-items:center;justify-content:space-between;min-height:46px;margin-top:13px;padding-top:12px;border-top:1px solid var(--line)}
+#inventory-screen .armor-grid{display:grid;grid-template-columns:repeat(4,36px);gap:3px;margin-right:13px}
+#inventory-screen .armor-grid .slot{width:36px;height:36px}
+#inventory-screen .armor-grid .slot:before{content:attr(data-label);position:absolute;left:3px;top:1px;color:var(--faint);font-size:6px;pointer-events:none}
+#inventory-screen .offhand-slot{position:relative;width:42px;height:42px;margin-right:auto}
+#inventory-screen .offhand-slot .slot{width:42px;height:42px;border-color:rgba(212,230,139,.24)}
+#inventory-screen .offhand-slot:after{content:'副手';position:absolute;left:50%;bottom:-11px;transform:translateX(-50%);color:var(--faint);font-size:7px}
+#inventory-screen .cursor-item{display:flex;align-items:center;gap:9px;color:var(--faint);font-size:8px}
+#inventory-screen .cursor-item>div{display:grid;place-items:center;width:32px;height:32px;border:1px solid var(--line);background:rgba(0,0,0,.18)}
+#inventory-screen .cursor-item img{width:26px;height:26px;image-rendering:pixelated}
+#inventory-screen .inventory-footer>button{padding:7px 11px;border:1px solid var(--line);color:var(--muted);background:transparent;font-size:8px}
+#inventory-screen .inventory-footer>button:hover{color:var(--accent);border-color:rgba(212,230,139,.3)}
+#inventory-screen .recipe-book{display:flex;flex-direction:column;min-height:0;padding:23px 20px;background:rgba(7,14,10,.2)}
+#inventory-screen .recipe-list{display:grid;gap:5px;max-height:365px;overflow:auto;padding-right:3px;scrollbar-width:thin;scrollbar-color:#40503c transparent}
+#inventory-screen .recipe-card{display:grid;grid-template-columns:38px 1fr auto;align-items:center;gap:10px;width:100%;min-height:48px;padding:5px 9px;border:1px solid transparent;text-align:left;background:rgba(255,255,255,.022);color:var(--text)}
+#inventory-screen .recipe-card:hover{background:rgba(255,255,255,.05)}
+#inventory-screen .recipe-card.active{border-color:rgba(212,230,139,.25);background:rgba(212,230,139,.07)}
+#inventory-screen .recipe-card img{width:34px;height:34px;image-rendering:pixelated}
+#inventory-screen .recipe-card strong{display:block;color:#d7e0d0;font-size:9px;font-weight:550}
+#inventory-screen .recipe-card small{display:block;margin-top:4px;color:var(--faint);font-size:7px}
+#inventory-screen .recipe-card>span{color:var(--accent);font:10px ui-monospace,monospace}
+#inventory-screen .recipe-detail{margin-top:auto;padding-top:18px}
+#inventory-screen .recipe-detail-inner{padding:14px;border:1px solid var(--line);background:rgba(255,255,255,.025)}
+#inventory-screen .recipe-detail h3{margin:0 0 12px;color:#dfe7d7;font-size:11px;font-weight:600}
+#inventory-screen .requirement-row{display:flex;align-items:center;justify-content:space-between;margin-top:8px;color:var(--muted);font-size:8px}
+#inventory-screen .requirement-row span{display:flex;align-items:center;gap:6px}
+#inventory-screen .requirement-row img{width:18px;height:18px;image-rendering:pixelated}
+#inventory-screen .requirement-row b{color:var(--accent);font:8px ui-monospace,monospace}
+#inventory-screen .requirement-row b.missing{color:var(--danger)}
+#inventory-screen .recipe-detail p{margin:12px 0 0;color:var(--faint);font-size:8px;line-height:1.7}
+@media(max-width:800px){#inventory-screen{padding:10px}#inventory-screen .inventory-layout{grid-template-columns:1fr}#inventory-screen .inventory-main{border-right:0;padding:17px}#inventory-screen .recipe-book{border-top:1px solid var(--line);padding:17px}#inventory-screen .recipe-list{max-height:220px}#inventory-screen .inventory-header{padding:17px}}
+@media(max-width:560px){#inventory-screen .inventory-grid{gap:3px}#inventory-screen .slot-count{font-size:8px}#inventory-screen .armor-grid{grid-template-columns:repeat(4,30px)}#inventory-screen .armor-grid .slot{width:30px;height:30px}#inventory-screen .offhand-slot,#inventory-screen .offhand-slot .slot{width:36px;height:36px}}

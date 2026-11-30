@@ -1,7 +1,8 @@
-import { CHARACTERS, MAP_ID, MAP_VERSION, MERCHANT_STOCK, TALENTS, UPGRADES, WEAPONS, isSafeZone } from './config.js';
+import { CHARACTERS, MAP_ID, MAP_VERSION, MERCHANT_STOCK, TALENTS, UPGRADES, WEAPONS, EXPEDITION_MAPS, ROUTE_THEME_VERSION, isSafeZone } from './config.js';
 import { Rng, createRunSeed } from './rng.js';
 import { createMaterials } from './crafting.js';
 import { MAP_BOUNDS } from './chapter.js';
+import { loadSharedInventory, saveSharedInventory, addSharedItem } from '../shared-inventory.js';
 
 export const ROOM_IDS = Object.freeze(['camp', 'rail_a', 'rail_b', 'mine', 'dock', 'woodland', 'quarry']);
 export const MAX_PLACED_BLOCKS = 2048;
@@ -78,8 +79,9 @@ function baseStats(meta) {
   };
 }
 
-export function createRun(characterId = 'aolan', meta = createMeta(), seed = createRunSeed()) {
+export function createRun(characterId = 'aolan', meta = createMeta(), seed = createRunSeed(), routeId = 'mine_line') {
   const character = CHARACTERS[characterId] || CHARACTERS.aolan;
+  const route = EXPEDITION_MAPS[routeId] || EXPEDITION_MAPS.mine_line;
   const rng = new Rng(seed);
   const unlocks = getUnlocks(meta);
   const chests = rng.shuffle(CHEST_ANCHORS, 'layout').slice(0, 4).map((id) => ({ id, opened: false, reward: rng.pick(['coins', 'ammo', 'heal', 'upgrade'], `chest-${id}`) }));
@@ -87,6 +89,10 @@ export function createRun(characterId = 'aolan', meta = createMeta(), seed = cre
     version: 1,
     mapId: MAP_ID,
     mapVersion: MAP_VERSION,
+    themeVersion: ROUTE_THEME_VERSION,
+    routeId: route.id,
+    routeName: route.name,
+    levelOffset: route.levelOffset,
     id: `run-${seed}`,
     seed,
     status: 'active',
@@ -120,13 +126,14 @@ export function createRun(characterId = 'aolan', meta = createMeta(), seed = cre
     placedBlocks: [],
     merchantPurchases: {},
     weaponId: character.startingWeapon,
+    offhand: null,
     rifleOwned: false,
     weapons: {
       crystal_pistol: { magazine: WEAPONS.crystal_pistol.magazine },
       crystal_rifle: { magazine: 0 },
     },
     reload: null,
-    cooldowns: { skill: 0, dash: 0, swap: 0, fire: 0 },
+    cooldowns: { skill: 0, dash: 0, swap: 0, fire: 0, offhand: 0 },
     upgrades: [],
     flags: { counterFrost: false, dashPierce: false, overflowShield: false },
     statsMods: baseStats(meta),
@@ -149,15 +156,16 @@ export function createRun(characterId = 'aolan', meta = createMeta(), seed = cre
       merchantAnchor: rng.pick(MERCHANT_ANCHORS, 'layout'),
       chests,
       bossVariation: rng.pick(['shift_lanes', 'overcharge'], 'boss'),
-      enemyMix: rng.pick(['rail_patrol', 'gate_wardens'], 'layout'),
-      finalBoss: rng.pick(['hanako', 'colossus'], 'boss'),
-      merchantStock: ['crystal_round', 'bread', 'medkit', ...(unlocks.has('rifle_case') ? ['rifle_case'] : [])],
+      enemyMix: route.enemyMix || rng.pick(['rail_patrol', 'gate_wardens'], 'layout'),
+      finalBoss: route.finalBoss || rng.pick(['hanako', 'colossus'], 'boss'),
+      merchantStock: ['crystal_round', 'bread', 'medkit', 'bow', 'iron_sword', 'shield', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots', ...(unlocks.has('rifle_case') ? ['rifle_case'] : [])],
     },
     pendingReward: null,
     rewardQueue: [],
     rewardSources: [],
     combat: { enemies: [], projectiles: [] },
     boss: null,
+    waves: { started: false, next: 0, phase: 'countdown', countdown: 2, remaining: 0, total: 0, enemyIds: [], arena: null },
     player: null,
     stats: { kills: 0, elites: 0, chestsOpened: 0, purchases: 0, damageTaken: 0, roomsCleared: 0 },
     settlement: null,
@@ -173,6 +181,10 @@ export function restoreRun(data) {
     ...data,
     rng: Rng.restore(data.rng).toJSON(),
     characterId: CHARACTERS[data.characterId] ? data.characterId : fresh.characterId,
+    themeVersion: data.themeVersion === ROUTE_THEME_VERSION ? ROUTE_THEME_VERSION : 0,
+    routeId: EXPEDITION_MAPS[data.routeId] ? data.routeId : fresh.routeId,
+    routeName: EXPEDITION_MAPS[data.routeId]?.name || fresh.routeName,
+    levelOffset: EXPEDITION_MAPS[data.routeId]?.levelOffset ?? fresh.levelOffset,
     hp: Math.max(0, Math.min(Number(data.maxHp) || fresh.maxHp, Number(data.hp) ?? fresh.hp)),
     maxHp: Math.max(1, Number(data.maxHp) || fresh.maxHp),
     shield: Math.max(0, Number(data.shield) || 0),
@@ -193,6 +205,7 @@ export function restoreRun(data) {
     placedBlocks: Array.isArray(data.placedBlocks) ? data.placedBlocks.filter((entry) => Array.isArray(entry) && entry.length === 4 && entry.every(Number.isSafeInteger)).slice(0, MAX_PLACED_BLOCKS) : [],
     merchantPurchases: data.merchantPurchases && typeof data.merchantPurchases === 'object' ? data.merchantPurchases : {},
     weaponId: WEAPONS[data.weaponId] ? data.weaponId : fresh.weaponId,
+    offhand: typeof data.offhand === 'string' ? data.offhand : null,
     weapons: fresh.weapons,
     cooldowns: { ...fresh.cooldowns, ...(data.cooldowns && typeof data.cooldowns === 'object' ? data.cooldowns : {}) },
     upgrades: Array.isArray(data.upgrades) ? data.upgrades.filter((entry) => UPGRADES.some((upgrade) => upgrade.id === entry.id)).slice(0, 32) : [],
@@ -214,10 +227,23 @@ export function restoreRun(data) {
     rewardSources: [],
     combat: data.combat && typeof data.combat === 'object' ? data.combat : fresh.combat,
     boss: data.boss && typeof data.boss === 'object' ? data.boss : null,
+    waves: data.waves && typeof data.waves === 'object' ? {
+      ...fresh.waves,
+      ...data.waves,
+      next: Math.max(0, Math.floor(Number(data.waves.next) || 0)),
+      countdown: Math.max(0, Number(data.waves.countdown) || 0),
+      remaining: Math.max(0, Math.floor(Number(data.waves.remaining) || 0)),
+      total: Math.max(0, Math.floor(Number(data.waves.total) || 0)),
+      enemyIds: Array.isArray(data.waves.enemyIds) ? data.waves.enemyIds.filter((id) => typeof id === 'string').slice(0, 64) : [],
+      phase: ['countdown', 'active', 'done'].includes(data.waves.phase) ? data.waves.phase : 'countdown',
+    } : fresh.waves,
     player: data.player && typeof data.player === 'object' ? data.player : null,
     stats: { ...fresh.stats, ...(data.stats && typeof data.stats === 'object' ? data.stats : {}) },
     settlement: data.settlement && typeof data.settlement === 'object' ? data.settlement : null,
   };
+  const requiredStock = ['crystal_round', 'bread', 'medkit', 'bow', 'iron_sword', 'shield', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'];
+  const savedStock = Array.isArray(data.layout?.merchantStock) ? data.layout.merchantStock : [];
+  run.layout.merchantStock = [...new Set([...savedStock, ...requiredStock])].filter((id) => MERCHANT_STOCK.some((stock) => stock.id === id));
   run.rifleOwned = data.rifleOwned === true || Number(run.merchantPurchases.rifle_case) > 0;
   for (const id of Object.keys(run.weapons)) {
     if (!isWeaponOwned(run, id)) continue;
@@ -263,6 +289,8 @@ export function buyItem(run, itemId, meta) {
   const purchased = run.merchantPurchases?.[itemId] || 0;
   if (purchased >= (stock.limit || 1)) return { ok: false, reason: '这件商品已经售罄' };
   if (run.coins < stock.cost) return { ok: false, reason: '金币不足' };
+  const sharedInventory = stock.delivery === 'shared' ? loadSharedInventory() : null;
+  if (sharedInventory && !sharedInventory.slots.some((slot) => !slot)) return { ok: false, reason: '共享背包已满，请先腾出空格' };
   run.coins -= stock.cost;
   run.merchantPurchases ||= {};
   run.merchantPurchases[itemId] = purchased + 1;
@@ -275,8 +303,40 @@ export function buyItem(run, itemId, meta) {
     run.weaponId = 'crystal_rifle';
     run.weapons.crystal_rifle.magazine = WEAPONS.crystal_rifle.magazine;
     run.ammoReserve += 36;
+  } else if (sharedInventory) {
+    try {
+      const remaining = addSharedItem(sharedInventory, itemId, stock.count, stock.durability || null);
+      if (remaining > 0) throw new Error('共享背包空间不足');
+      saveSharedInventory(sharedInventory);
+    } catch (error) {
+      run.coins += stock.cost;
+      run.merchantPurchases[itemId] = purchased;
+      run.stats.purchases--;
+      return { ok: false, reason: `购买失败，金币已恢复：${error.message}` };
+    }
   }
   return { ok: true };
+}
+
+export const SELL_PRICES = Object.freeze({ planks: 1, log: 2, stone: 1, iron_ore: 4, crystal_ore: 6, relic_fragment: 5, medkit: 8, crystal_round: 1 });
+
+export function sellItem(run, itemId, count = 1) {
+  const price = SELL_PRICES[itemId];
+  const amount = Math.max(1, Math.floor(Number(count) || 1));
+  if (!run || !price) return { ok: false, reason: '这个物品无法出售' };
+  const available = Object.hasOwn(run.materials || {}, itemId) ? run.materials[itemId] || 0
+    : itemId === 'planks' ? run.blocks
+      : itemId === 'crystal_round' ? run.ammoReserve
+        : itemId === 'medkit' ? run.medkits
+          : itemId === 'relic_fragment' ? run.relicFragments : 0;
+  if (available < amount) return { ok: false, reason: '物品不足' };
+  if (Object.hasOwn(run.materials || {}, itemId)) run.materials[itemId] -= amount;
+  else if (itemId === 'planks') run.blocks -= amount;
+  else if (itemId === 'crystal_round') run.ammoReserve -= amount;
+  else if (itemId === 'medkit') run.medkits -= amount;
+  else if (itemId === 'relic_fragment') run.relicFragments -= amount;
+  run.coins += price * amount;
+  return { ok: true, amount, total: price * amount };
 }
 
 export function openChest(run, chestId) {

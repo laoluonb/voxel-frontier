@@ -1,39 +1,46 @@
 import * as THREE from 'three';
 import '../adventure.css';
 import './interface.css';
+import './inventory.css';
 import { BLOCK } from './voxel.js';
 import { ChapterWorld, CHECKPOINTS, INTERACTABLES, LANDMARKS, MAP_BOUNDS } from './chapter.js';
 import { createAtmosphere } from './atmosphere.js';
-import { CHARACTERS, WEAPONS, UPGRADES, TALENTS, MERCHANT_STOCK, ZONES, EASY_MODE, isSafeZone } from './config.js';
+import { CHARACTERS, WEAPONS, UPGRADES, TALENTS, MERCHANT_STOCK, ZONES, EASY_MODE, EXPEDITION_MAPS, ROUTE_THEME_VERSION, isSafeZone } from './config.js';
 import { CombatSystem } from './combat.js';
 import { BossController } from './boss.js';
-import { MAX_PLACED_BLOCKS, createRun, isWeaponOwned, rollUpgradeOffers, chooseUpgrade, clearRoom, openChest, buyItem, spendTalent, settleRun, addCoins } from './run.js';
+import { MAX_PLACED_BLOCKS, createRun, isWeaponOwned, rollUpgradeOffers, chooseUpgrade, clearRoom, openChest, buyItem, sellItem, SELL_PRICES, spendTalent, settleRun, addCoins } from './run.js';
 import { loadRun, saveRun, loadMeta, saveMeta, clearRun, hasContinueRun } from './persistence.js';
 import { createRunSeed } from './rng.js';
-import { reserveSupplies, commitSuppliesClaim, cancelSuppliesClaim, recoverHubTransaction } from '../hub/state.js';
+import { getWavePlan, WAVE_INTERVAL } from './waves.js';
+import { reserveSupplies, commitSuppliesClaim, cancelSuppliesClaim, recoverHubTransaction, bankRunCoins } from '../hub/state.js';
 import { WeaponView } from './viewmodel.js';
+import { SkillEffects } from './skill-effects.js';
 import { loadSharedInventory, saveSharedInventory, countSharedItem, setSharedItemCount, ensureSharedItem } from '../shared-inventory.js';
-import { ITEMS } from '../items.js';
-import { CRAFT_ITEM_NAMES, MAX_BUILDING_BLOCKS, MAX_MATERIAL_STACK, MATERIALS, RECIPES, getMiningDrop, addMaterial, craftItem, canCraft } from './crafting.js';
+import { ITEMS, getItemIcon } from '../items.js';
+import { renderSharedInventoryParts } from '../shared-inventory-ui.js';
+import { CRAFT_ITEM_NAMES, MAX_MATERIAL_STACK, MATERIALS, RECIPES, getMiningDrop, addMaterial, craftItem, canCraft } from './crafting.js';
 
 const $ = (selector) => document.querySelector(selector);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const ui = {
   loading: $('#loading-screen'), landing: $('#landing-screen'), hud: $('#hud'),
   characterCards: $('#character-cards'), continueBtn: $('#continue-btn'), talentPoints: $('#talent-points'),
+  landingMapEyebrow: $('#landing-map-eyebrow'), landingMapTitle: $('#landing-map-title'), landingMapCopy: $('#landing-map-copy'), mapLegendMain: $('#map-legend-main'),
   healthFill: $('#health-fill'), healthText: $('#health-text'), shieldFill: $('#shield-fill'),
-  skillBtn: $('#skill-btn'), skillLabel: $('#skill-label'), skillCooldown: $('#skill-cooldown'), characterName: $('#character-name'),
+  skillBtn: $('#skill-btn'), skillLabel: $('#skill-label'), skillCooldown: $('#skill-cooldown'), skillRange: $('#skill-range'), characterName: $('#character-name'),
   level: $('#player-level'), xp: $('#xp-text'), xpFill: $('#xp-fill'),
   worldTime: $('#world-time'),
   objective: $('#objective-text'), zoneName: $('#zone-name'), floorName: $('#floor-name'),
-  weaponName: $('#weapon-name'), ammo: $('#ammo-display'), reload: $('#reload-display'), fireCooldown: $('#fire-cooldown'), coins: $('#coin-display'),
+  weaponName: $('#weapon-name'), ammo: $('#ammo-display'), reload: $('#reload-display'), fireCooldown: $('#fire-cooldown'), offhand: $('#offhand-display'), difficulty: $('#difficulty-display'), coins: $('#coin-display'),
   bossBar: $('#boss-bar'), bossFill: $('#boss-fill'), bossText: $('#boss-text'), bossName: $('#boss-name'),
+  waveStatus: $('#wave-status'), waveLabel: $('#wave-label'), waveCount: $('#wave-count'), waveProgress: $('#wave-progress'),
   crosshair: $('#crosshair'), prompt: $('#interact-prompt'), toastStack: $('#toast-stack'),
   minimap: $('#minimap'), modal: $('#adventure-modal'), modalTitle: $('#modal-title'), modalBody: $('#modal-body'),
   reward: $('#reward-modal'), rewardCards: $('#reward-cards'), settlement: $('#settlement-modal'),
   settlementTitle: $('#settlement-title'), settlementBody: $('#settlement-body'),
 };
 const scene = new THREE.Scene();
+const skillEffects = new SkillEffects(scene);
 scene.background = new THREE.Color('#8eb6c8');
 scene.fog = new THREE.Fog('#8eb6c8', 19, 47);
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.08, 180);
@@ -71,30 +78,34 @@ const state = {
   run: null, meta: loadMeta(), world: null, combat: null, boss: null,
   started: false, paused: false, modal: null, selectedSlot: 0, target: null,
   controlDelay: 0, combatReady: false, finished: false,
-  npcs: [], animals: [], saveTimer: 0, hudTimer: 0, zone: 'camp', mouseDown: false, bowDraw: null,
+  npcs: [], animals: [], saveTimer: 0, hudTimer: 0, zone: 'camp', mouseDown: false, bowDraw: null, quickShopOpen: false, selectedRecipe: 'planks',
 };
 const raycasterDirection = new THREE.Vector3();
 let pointerLockAt = 0;
 let selectedCharacter = 'aolan';
+let selectedMap = new URLSearchParams(location.search).get('map') || localStorage.getItem('voxel-frontier-selected-map-v1') || 'mine_line';
+if (!EXPEDITION_MAPS[selectedMap]) selectedMap = 'mine_line';
 let mapSurface = null;
 let skyMinutes = 480, skyDaylight = 1, skyInMine = false;
 const levelThresholds = [0, 40, 90, 150, 225, 315];
 const slotWeapons = ['iron_sword', 'bow', 'crystal_pistol', 'crystal_rifle'];
-const inventorySlots = [...document.querySelectorAll('[data-slot]')];
 
 function updateDaylight() {
   const minutes = (8 * 60 + state.run.elapsedMs / 1000 * 3) % 1440;
   const daylight = THREE.MathUtils.smoothstep(Math.sin((minutes - 360) / 1440 * Math.PI * 2), -0.23, 0.22);
-  const inMine = state.zone === 'mine' && Math.abs(player.position.x) < 13 && player.position.y < 63;
+  const environment = (state.run?.themeVersion === ROUTE_THEME_VERSION ? EXPEDITION_MAPS[state.run.routeId] : EXPEDITION_MAPS.mine_line)?.environment;
+  const inMine = state.world?.routeTheme === 'mine_line' && state.zone === 'mine' && Math.abs(player.position.x) < 13 && player.position.y < 63;
   const twilight = Math.sin(daylight * Math.PI);
-  scene.background.copy(nightSky).lerp(daySky, daylight);
+  scene.background.copy(nightSky.set(environment.nightSky)).lerp(daySky.set(environment.daySky), daylight);
   scene.fog.color.copy(scene.background).lerp(dawnSky, twilight * 0.25);
   scene.fog.near = inMine ? 18 : 25;
   scene.fog.far = inMine ? 40 : 54;
   hemi.color.copy(nightBlue).lerp(daylightBlue, daylight);
+  hemi.groundColor.set(environment.groundLight);
   hemi.intensity = inMine ? 1.08 : 0.8 + daylight * 0.68;
   sun.color.copy(twilightGold).lerp(daylightGold, daylight);
   sun.intensity = inMine ? 0.45 : 0.12 + daylight * 1.82;
+  renderer.toneMappingExposure = environment.exposure;
   lantern.visible = inMine;
   skyMinutes = minutes; skyDaylight = daylight; skyInMine = inMine;
   ui.worldTime.textContent = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(Math.floor(minutes % 60)).padStart(2, '0')}`;
@@ -108,12 +119,20 @@ function levelAt(xp) {
   return levelThresholds.filter((threshold) => xp >= threshold).length;
 }
 
+function difficultyLevel(run = state.run) {
+  return run ? Math.max(1, levelAt(experience(run)) + (run.levelOffset || 0)) : 1;
+}
+
 function rewardLevelUps(before) {
   const after = levelAt(experience(state.run));
   for (let level = before + 1; level <= after; level++) {
     state.run.hp = Math.min(state.run.maxHp, state.run.hp + 24);
     rollUpgradeOffers(state.run, `level:${level}`);
     toast(`升到 Lv.${level} · 恢复至多 24 点生命`);
+  }
+  if (after > before) {
+    state.combat?.setDifficulty(difficultyLevel());
+    toast(`敌人难度提升至 Lv.${difficultyLevel()}`);
   }
 }
 
@@ -175,6 +194,8 @@ function zoneFromZ(z) {
 function zoneFromPosition(x, z) {
   if (state.run?.terrainVersion !== 0) {
     for (const [id, landmark] of Object.entries(LANDMARKS)) {
+      const route = state.run?.themeVersion === ROUTE_THEME_VERSION ? EXPEDITION_MAPS[state.run.routeId] : null;
+      if (route?.landmark && route.landmark !== id) continue;
       const direction = Math.sign(landmark.x);
       if (x * direction >= 23 && Math.abs(z - landmark.z) <= 13) return id;
     }
@@ -184,6 +205,8 @@ function zoneFromPosition(x, z) {
 }
 
 function zoneInfo(id) {
+  const themed = state.run?.themeVersion === ROUTE_THEME_VERSION ? EXPEDITION_MAPS[state.run.routeId]?.zones?.[id] : null;
+  if (themed) return { id, name: themed[0], floor: themed[1] };
   return wildernessZones[id] || ZONES.find((entry) => entry.id === id) || ZONES[0];
 }
 
@@ -204,11 +227,14 @@ function enterZone(zone) {
 function spawnRoom(room) {
   const run = state.run;
   if (!room || run.progress.clearedRooms.includes(room) || run.progress.spawnedRooms.includes(room)) return;
+  state.combat?.setDifficulty(difficultyLevel(run));
   if (room === 'camp' && isSafeZone(player.position.x, player.position.z)) return;
   if (LANDMARKS[room]) {
+    const route = run.themeVersion === ROUTE_THEME_VERSION ? EXPEDITION_MAPS[run.routeId] : null;
+    if (route?.landmark && route.landmark !== room) return;
     const landmark = LANDMARKS[room];
     if (Math.hypot(player.position.x - landmark.x, player.position.z - landmark.z) > 16) return;
-    const types = room === 'woodland' ? ['rail_walker', 'rail_walker'] : ['dock_brute', 'gate_warden'];
+    const types = route ? Array(4).fill(route.id === 'woodland' ? 'rail_walker' : 'dock_brute') : room === 'woodland' ? ['rail_walker', 'rail_walker'] : ['dock_brute', 'gate_warden'];
     let spawned = 0;
     const positions = room === 'woodland'
       ? [[6, -1], [-6, 0], [7, 4], [-8, 7]]
@@ -230,6 +256,15 @@ function spawnRoom(room) {
     return;
   }
   run.progress.spawnedRooms.push(room);
+  const route = run.themeVersion === ROUTE_THEME_VERSION ? EXPEDITION_MAPS[run.routeId] : null;
+  const encounters = route?.encounters?.[room];
+  if (encounters) {
+    encounters.forEach(([type, x, y, z], index) => {
+      spawn(run.layout.eliteAnchor === room && index === 0 ? 'elite_orange' : type, x, y, z);
+    });
+    saveGame();
+    return;
+  }
   const elite = run.layout.eliteAnchor === room;
   const spawn = (type, x, y, z) => state.combat.spawnEnemy(type, new THREE.Vector3(x, y, z), null, room);
   const railMix = run.layout.enemyMix !== 'gate_wardens';
@@ -258,15 +293,135 @@ function checkRoomClear(room) {
   if (clearRoom(state.run, room, true).ok) toast('区域清理完成');
 }
 
+function waveSpawnPosition(wave, index, count) {
+  const [cx, cy, cz] = wave.center;
+  let dx = 0, dz = 0;
+  if (wave.formation === 'line') {
+    dx = (index - (count - 1) / 2) * 2.2;
+    dz = wave.radius;
+  } else if (wave.formation === 'wedge') {
+    const row = Math.floor(index / 2);
+    dx = (index % 2 === 0 ? -1 : 1) * (1.4 + row * 1.8);
+    dz = wave.radius - row * 1.4;
+  } else {
+    const angle = index / count * Math.PI * 2;
+    dx = Math.cos(angle) * wave.radius;
+    dz = Math.sin(angle) * wave.radius;
+  }
+  const x = cx + dx + 0.5, z = cz + dz + 0.5;
+  const ground = state.world.terrainHeight(x, z);
+  for (let y = Math.max(cy, ground) + 3; y >= Math.min(cy, ground) - 3; y--) {
+    if (state.world.blocksMovement(x, y - 1, z) && state.world.canEntityFit(x, y, z, 0.44, 2.1)) return new THREE.Vector3(x, y, z);
+  }
+  return new THREE.Vector3(cx + 0.5, cy, cz + 0.5);
+}
+
+function startNextWave() {
+  const run = state.run;
+  const plan = getWavePlan(run.routeId);
+  if (run.waves.next >= plan.length) { endRun('victory'); return; }
+  const wave = plan[run.waves.next];
+  const target = new THREE.Vector3(wave.center[0] + 0.5, wave.center[1], wave.center[2] - 3.5);
+  state.world.updateChunks(target, true);
+  player.position.copy(findSafeStandingPosition(target, 5));
+  player.yaw = Math.PI; player.pitch = -0.08; player.velocityY = 0; player.grounded = false; player.peakY = -Infinity;
+  state.world.updateChunks(player.position, true);
+  state.zone = zoneFromPosition(player.position.x, player.position.z);
+  run.progress.zone = state.zone;
+  run.waves.next++;
+  run.waves.phase = 'active';
+  run.waves.arena = wave.key;
+  run.waves.countdown = 0;
+  run.waves.enemyIds = [];
+  if (wave.boss) {
+    run.waves.remaining = 1;
+    run.waves.total = 1;
+    state.boss.spawn(run.layout.bossVariation, wave.boss, true, difficultyLevel());
+    toast(`最终波 · ${wave.name}`);
+  } else {
+    wave.types.forEach((type, index) => {
+      const position = waveSpawnPosition(wave, index, wave.types.length);
+      const enemy = state.combat.spawnEnemy(type, position, `wave-${run.waves.next}-${index}`, roomForZone(zoneFromPosition(position.x, position.z)) || 'dock');
+      if (enemy) run.waves.enemyIds.push(enemy.id);
+    });
+    run.waves.remaining = run.waves.enemyIds.length;
+    run.waves.total = run.waves.enemyIds.length;
+    toast(`第 ${run.waves.next}/${plan.length} 波 · ${wave.name}`);
+  }
+  saveGame();
+}
+
+function initWaves() {
+  const run = state.run;
+  if (!run.waves) run.waves = { started: false, next: 0, phase: 'countdown', countdown: 2, remaining: 0, total: 0, enemyIds: [], arena: null };
+  if (run.waves.started) {
+    if (run.waves.phase === 'active') {
+      const plan = getWavePlan(run.routeId);
+      const wave = plan[Math.max(0, run.waves.next - 1)];
+      if (wave?.boss) {
+        if (!state.boss.entity && !run.progress.bossDefeated) state.boss.spawn(run.layout.bossVariation, wave.boss, false, difficultyLevel());
+      } else {
+        run.waves.remaining = state.combat.enemies.filter((enemy) => run.waves.enemyIds.includes(enemy.id) && !enemy.dead).length;
+        if (run.waves.remaining === 0) {
+          run.waves.phase = 'countdown';
+          run.waves.countdown = WAVE_INTERVAL;
+        }
+      }
+    }
+    return;
+  }
+  state.combat.clear();
+  state.boss.clear();
+  run.waves.started = true;
+  run.waves.next = 0;
+  run.waves.phase = 'countdown';
+  run.waves.countdown = 2;
+  run.waves.remaining = 0;
+  run.waves.total = 0;
+  run.waves.enemyIds = [];
+  run.waves.arena = null;
+}
+
+function updateWaves(delta) {
+  const run = state.run;
+  if (!run.waves?.started || run.status !== 'active') return;
+  if (run.waves.phase === 'countdown') {
+    run.waves.countdown = Math.max(0, run.waves.countdown - delta);
+    if (run.waves.countdown <= 0 && !state.modal) startNextWave();
+    return;
+  }
+  if (run.waves.phase !== 'active') return;
+  const plan = getWavePlan(run.routeId);
+  const wave = plan[Math.max(0, run.waves.next - 1)];
+  if (wave?.boss) return;
+  run.waves.remaining = state.combat.enemies.filter((enemy) => run.waves.enemyIds.includes(enemy.id) && !enemy.dead).length;
+  if (run.waves.remaining > 0) return;
+  run.waves.phase = 'countdown';
+  run.waves.countdown = WAVE_INTERVAL;
+  run.waves.remaining = 0;
+  run.hp = Math.min(run.maxHp, run.hp + 8);
+  addCoins(run, 10 + run.waves.next * 2);
+  toast(`第 ${run.waves.next} 波已清除 · ${WAVE_INTERVAL} 秒后下一波`);
+  saveGame();
+}
+
 function objectiveText() {
   const run = state.run;
-  if (run.status !== 'active') return run.status === 'victory' ? '矿运线已贯通 · 本章完成' : '本次探索结束 · 天赋点已结算';
-  if (LANDMARKS[state.zone]) {
-    if (run.progress.clearedRooms.includes(state.zone)) return '支线已完成 · 沿原路回到矿运线';
-    if (!run.progress.spawnedRooms.includes(state.zone)) return `沿支路进入${zoneInfo(state.zone).name}`;
-    return `可选挑战 · 击败${zoneInfo(state.zone).name}的敌人`;
+  const route = EXPEDITION_MAPS[run.routeId];
+  if (run.status !== 'active') return run.status === 'victory' ? `${route.name}已清理 · 远征完成` : '本次探索结束 · 天赋点已结算';
+  if (run.waves?.started) {
+    const plan = getWavePlan(run.routeId);
+    if (run.waves.phase === 'countdown') return `第 ${Math.min(run.waves.next + 1, plan.length)}/${plan.length} 波 · ${Math.ceil(run.waves.countdown)} 秒后开始`;
+    if (run.waves.phase === 'done') return '所有波次已完成';
+    const wave = plan[Math.max(0, run.waves.next - 1)];
+    return wave?.boss ? `最终波 · 击败${wave.name}` : `第 ${run.waves.next}/${plan.length} 波 · ${wave?.name || '交战'} · 剩余 ${run.waves.remaining}`;
   }
-  if (state.zone === 'wild') return '探索野外，或沿小地图回到矿运线';
+  if (LANDMARKS[state.zone]) {
+    if (run.progress.clearedRooms.includes(state.zone)) return '区域已完成 · 沿原路回到运输线';
+    if (!run.progress.spawnedRooms.includes(state.zone)) return `沿支路进入${zoneInfo(state.zone).name}`;
+    return `区域挑战 · 击败${zoneInfo(state.zone).name}的敌人`;
+  }
+  if (state.zone === 'wild') return `探索${route.name}野外，或沿小地图回到运输线`;
   if (state.zone === 'camp') return isSafeZone(player.position.x, player.position.z) ? '安全区 · 沿前方出口前往废弃铁路' : '清理营地外的巡轨者';
   if (state.zone === 'railway') {
     if (run.progress.railRepairs.length < 4) return `沿铁路前往矿洞 · 可修断轨 ${run.progress.railRepairs.length}/4`;
@@ -275,10 +430,10 @@ function objectiveText() {
   if (state.zone === 'mine') {
     if (!run.progress.valves.upper) return '可选：转上层闸阀排水，直达矿脉；也可走东侧台阶绕行';
     if (!run.progress.valves.lower) return '下层闸阀可打开侧路捷径';
-    return '穿过矿洞，前往废弃装卸站';
+    return '穿过采场，前往最终装卸区';
   }
-  if (run.progress.bossDefeated) return '最终首领已击败 · 本章通关';
-  return `进入装卸站，挑战${run.layout.finalBoss === 'hanako' ? '华子橙' : '矿脉巨像'}`;
+  if (state.run.progress.bossDefeated) return '最终首领已击败 · 远征通关';
+  return `进入装卸区，挑战${run.layout.finalBoss === 'hanako' ? '华子橙' : '矿脉巨像'}`;
 }
 
 function updateHud() {
@@ -291,6 +446,7 @@ function updateHud() {
   ui.shieldFill.style.width = `${clamp(run.shield / 60, 0, 1) * 100}%`;
   ui.characterName.textContent = character.name;
   ui.skillLabel.textContent = `Q · ${character.skillName}`;
+  ui.skillRange.textContent = character.skill === 'guard' ? '范围 6m' : character.skill === 'dash' ? '冲刺 3.3m' : '自身 3m';
   ui.skillCooldown.textContent = run.cooldowns.skill > 0 ? `${run.cooldowns.skill.toFixed(1)}s` : '就绪';
   ui.skillBtn.classList.toggle('cooldown', run.cooldowns.skill > 0);
   ui.objective.textContent = objectiveText();
@@ -298,6 +454,8 @@ function updateHud() {
   ui.floorName.textContent = zone.floor;
   const weapon = WEAPONS[run.weaponId];
   ui.weaponName.textContent = weapon.name;
+  ui.offhand.textContent = `副手 ${run.offhand ? WEAPONS[run.offhand]?.name || run.offhand : '无'}`;
+  ui.difficulty.textContent = `${run.routeName} · Lv.${difficultyLevel(run)}`;
   ui.ammo.classList.toggle('hidden', weapon.kind !== 'gun');
   if (weapon.kind === 'gun') ui.ammo.textContent = `${run.weapons[run.weaponId].magazine} / ${run.ammoReserve}`;
   const drawing = state.bowDraw;
@@ -308,20 +466,22 @@ function updateHud() {
   ui.reload.classList.toggle('hidden', !run.reload);
   if (run.reload) ui.reload.textContent = `装填 ${Math.max(0, run.reload.remaining).toFixed(1)}s`;
   ui.coins.textContent = `◈ ${run.coins} · 遗 ${run.relicFragments}`;
+  if (run.waves?.started) {
+    const plan = getWavePlan(run.routeId);
+    const counting = run.waves.phase === 'countdown';
+    const killed = Math.max(0, run.waves.total - run.waves.remaining);
+    ui.waveStatus.classList.remove('hidden');
+    ui.waveLabel.textContent = counting ? '下一波倒计时' : run.waves.phase === 'done' ? '远征完成' : '当前波次';
+    ui.waveCount.textContent = counting ? `${Math.ceil(run.waves.countdown)}s` : `${Math.min(run.waves.next, plan.length)} / ${plan.length}`;
+    ui.waveProgress.style.width = `${run.waves.total ? killed / run.waves.total * 100 : 0}%`;
+  } else {
+    ui.waveStatus.classList.add('hidden');
+  }
   const xp = experience(run), level = levelAt(xp);
   const start = levelThresholds[level - 1], end = levelThresholds[level];
   ui.level.textContent = `Lv.${level}`;
   ui.xp.textContent = end ? `${xp - start} / ${end - start} XP` : '满级';
   ui.xpFill.style.width = `${end ? clamp((xp - start) / (end - start), 0, 1) * 100 : 100}%`;
-  for (const [index, button] of inventorySlots.entries()) {
-    const locked = index < slotWeapons.length && !isWeaponOwned(run, slotWeapons[index]);
-    button.disabled = locked;
-    button.setAttribute('aria-pressed', String(state.selectedSlot === index));
-    if (index === 3) button.textContent = locked ? '4 · 连发晶枪（未取得）' : '4 · 连发晶枪';
-  }
-  inventorySlots[4].textContent = `5 · 挖掘与建造 · 木板 ×${run.blocks}`;
-  document.querySelector('[data-slot="5"]').textContent = `6 · 医疗晶 ×${run.medkits}`;
-  document.querySelector('[data-slot="6"]').textContent = `7 · 水桶 ${run.bucketWater}/2`;
   const boss = state.boss;
   const bossActive = boss?.entity && !boss.entity.dead && boss.state !== 'dormant';
   ui.bossBar.classList.toggle('hidden', !bossActive);
@@ -355,10 +515,19 @@ function drawMinimap() {
     }
     terrain.strokeStyle = '#688177'; terrain.strokeRect(inset, inset, w - inset * 2, h - inset * 2);
   }
+  const zoneLabels = [];
+  for (const zone of ZONES) {
+    const z = zone.id === 'camp' ? 0 : zone.id === 'railway' ? 42 : zone.id === 'mine' ? 88 : 120;
+    const route = state.run.themeVersion === ROUTE_THEME_VERSION ? EXPEDITION_MAPS[state.run.routeId] : null;
+    const label = route?.zones?.[zone.id]?.[0] || { camp: '营地', railway: '铁路', mine: '水闸', dock: '装卸站' }[zone.id];
+    zoneLabels.push({ label, color: zone.color, z });
+  }
   ctx.drawImage(mapSurface, 0, 0);
   ctx.strokeStyle = '#e1c47d'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(mapX(0), mapY(-10)); ctx.lineTo(mapX(0), mapY(122)); ctx.stroke();
   for (const [id, landmark] of Object.entries(LANDMARKS)) {
     if (state.run.terrainVersion === 0) break;
+    const route = state.run.themeVersion === ROUTE_THEME_VERSION ? EXPEDITION_MAPS[state.run.routeId] : null;
+    if (route?.landmark && route.landmark !== id) continue;
     const done = state.run.progress.clearedRooms.includes(id);
     ctx.strokeStyle = done ? '#a0eab4' : '#79bdb2'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(mapX(0), mapY(landmark.entryZ));
@@ -370,12 +539,11 @@ function drawMinimap() {
     ctx.fillText(id === 'woodland' ? '林地' : '石场', mapX(landmark.x), mapY(landmark.z) - 8);
   }
   if (state.run.progress.shortcut) { ctx.strokeStyle = '#8df0ba'; ctx.beginPath(); ctx.moveTo(mapX(8), mapY(88)); ctx.lineTo(mapX(0), mapY(96)); ctx.stroke(); }
-  for (const zone of ZONES) {
-    const z = zone.id === 'camp' ? 0 : zone.id === 'railway' ? 42 : zone.id === 'mine' ? 88 : 120;
-    ctx.fillStyle = zone.color; ctx.fillRect(mapX(0) - 3, mapY(z) - 3, 6, 6);
-    ctx.font = '10px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText({ camp: '营地', railway: '铁路', mine: '水闸', dock: '装卸站' }[zone.id], mapX(0) + 7, mapY(z) + 3);
+  ctx.font = '10px sans-serif';
+  ctx.textAlign = 'left';
+  for (const { label, color, z } of zoneLabels) {
+    ctx.fillStyle = color; ctx.fillRect(mapX(0) - 3, mapY(z) - 3, 6, 6);
+    ctx.fillText(label, mapX(0) + 7, mapY(z) + 3);
   }
   ctx.fillStyle = '#fff2b8'; ctx.beginPath(); ctx.arc(mapX(player.position.x), mapY(player.position.z), 4, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = '#fff2b8'; ctx.beginPath(); ctx.moveTo(mapX(player.position.x), mapY(player.position.z)); ctx.lineTo(mapX(player.position.x - Math.sin(player.yaw) * 8), mapY(player.position.z - Math.cos(player.yaw) * 8)); ctx.stroke();
@@ -391,7 +559,10 @@ function syncRunFromShared(run) {
   ensureSharedItem(inventory, 'iron_sword', 1, 251);
   ensureSharedItem(inventory, 'bow', 1, 385);
   ensureSharedItem(inventory, 'crystal_pistol', 1);
+  ensureSharedItem(inventory, 'shield', 1, 336);
   if (run.rifleOwned) ensureSharedItem(inventory, 'crystal_rifle', 1);
+  if (!inventory.offhand && run.characterId === 'aolan') inventory.offhand = extractSharedStack(inventory, 'shield');
+  run.offhand = inventory.offhand?.id || null;
   saveSharedInventory(inventory);
 }
 
@@ -405,8 +576,65 @@ function syncRunToShared(run) {
   ensureSharedItem(inventory, 'iron_sword', 1, 251);
   ensureSharedItem(inventory, 'bow', 1, 385);
   ensureSharedItem(inventory, 'crystal_pistol', 1);
+  ensureSharedItem(inventory, 'shield', 1, 336);
   if (run.rifleOwned) ensureSharedItem(inventory, 'crystal_rifle', 1);
   saveSharedInventory(inventory);
+}
+
+function extractSharedStack(inventory, id) {
+  for (let index = 0; index < inventory.slots.length; index++) {
+    const stack = inventory.slots[index];
+    if (stack?.id !== id) continue;
+    if (stack.count > 1) {
+      stack.count--;
+      return { ...stack, count: 1 };
+    }
+    inventory.slots[index] = null;
+    return stack;
+  }
+  return null;
+}
+
+function storeSharedStack(inventory, stack) {
+  if (!stack) return true;
+  for (const entry of inventory.slots) {
+    if (entry?.id === stack.id && entry.count < 64) {
+      const moved = Math.min(64 - entry.count, stack.count);
+      entry.count += moved;
+      stack = { ...stack, count: stack.count - moved };
+      if (!stack.count) return true;
+    }
+  }
+  for (let index = 0; index < inventory.slots.length; index++) {
+    if (inventory.slots[index]) continue;
+    inventory.slots[index] = stack;
+    return true;
+  }
+  return false;
+}
+
+function cycleOffhand() {
+  if (!state.run || !state.combatReady) return;
+  const inventory = loadSharedInventory();
+  const candidates = ['shield', 'iron_sword', 'bow', 'crystal_pistol', 'crystal_rifle']
+    .filter((id) => id === inventory.offhand?.id || countSharedItem(inventory, id) > 0);
+  if (!candidates.length) { toast('没有可切换的副手物品'); return; }
+  const currentIndex = candidates.indexOf(inventory.offhand?.id);
+  const nextId = candidates[(currentIndex + 1) % candidates.length];
+  const nextStack = extractSharedStack(inventory, nextId);
+  if (!nextStack) return;
+  const previous = inventory.offhand;
+  if (!storeSharedStack(inventory, previous)) {
+    storeSharedStack(inventory, nextStack);
+    toast('背包已满，无法放回副手物品');
+    return;
+  }
+  inventory.offhand = nextStack;
+  saveSharedInventory(inventory);
+  state.run.offhand = nextStack.id;
+  weaponView.setOffhand(nextStack.id);
+  toast(`副手切换 · ${ITEMS[nextStack.id]?.name || nextStack.id}`);
+  updateHud();
 }
 
 function saveGame() {
@@ -438,6 +666,7 @@ function closeModal() {
   ui.modal.classList.add('hidden');
   $('#inventory-screen').classList.add('hidden');
   state.modal = null;
+  state.quickShopOpen = false;
   state.paused = false;
 }
 
@@ -469,6 +698,31 @@ function showDialog(npc) {
   }
 }
 
+function quickItemCount(id) {
+  if (Object.hasOwn(state.run.materials, id)) return state.run.materials[id] || 0;
+  if (id === 'planks') return state.run.blocks;
+  if (id === 'crystal_round') return state.run.ammoReserve;
+  if (id === 'medkit') return state.run.medkits;
+  if (id === 'relic_fragment') return state.run.relicFragments;
+  return 0;
+}
+
+function showQuickShop() {
+  if (!state.run || !state.started) return;
+  state.quickShopOpen = true;
+  const buy = state.run.layout.merchantStock.map((id) => {
+    const stock = MERCHANT_STOCK.find((entry) => entry.id === id);
+    const purchased = state.run.merchantPurchases?.[id] || 0;
+    const soldOut = purchased >= (stock.limit || 1);
+    return `<button data-quick-buy="${id}" ${soldOut || state.run.coins < stock.cost ? 'disabled' : ''}><img src="${getItemIcon(id, ITEMS[id])}" alt="" /><span>${stock.name} ×${stock.count}<small>◈ ${stock.cost} · ${soldOut ? '售罄' : `余 ${stock.limit - purchased}`}</small></span></button>`;
+  }).join('');
+  const sell = Object.entries(SELL_PRICES).map(([id, price]) => {
+    const count = quickItemCount(id);
+    return `<button data-quick-sell="${id}" ${count <= 0 ? 'disabled' : ''}><img src="${getItemIcon(id, ITEMS[id])}" alt="" /><span>${ITEMS[id]?.name || CRAFT_ITEM_NAMES[id] || id} ×${count}<small>回收 1 个 · ◈ ${price}</small></span></button>`;
+  }).join('');
+  showModal('回收与补给商店', `<p>金币：<b>◈ ${state.run.coins}</b> · 回收物品获得金币，金币可购买弹药、食物、医疗与武器补给。</p><h3>购买物资</h3><div class="quick-shop-grid">${buy}</div><h3>回收物品</h3><div class="quick-shop-grid">${sell}</div><button data-dialog="close" class="primary-button">关闭商店</button>`);
+}
+
 function showTalents() {
   const cards = Object.values(TALENTS).map((talent) => {
     const rank = state.meta.talents[talent.id] || 0;
@@ -480,7 +734,7 @@ function showTalents() {
 
 function showSettlement() {
   const settlement = state.run.settlement;
-  ui.settlementTitle.textContent = state.run.status === 'victory' ? '矿运线贯通' : '探索终止';
+  ui.settlementTitle.textContent = state.run.status === 'victory' ? `${state.run.routeName}通关` : '探索终止';
   ui.settlementBody.innerHTML = `<p>${state.run.status === 'victory' ? `${state.run.layout.finalBoss === 'hanako' ? '华子橙' : '矿脉巨像'}已被击败，远征完成。` : '本次远征结束，永久天赋已经保留。'}</p><div class="settlement-stats"><span>用时 <b>${Math.floor(state.run.elapsedMs / 60000)} 分 ${Math.floor(state.run.elapsedMs / 1000) % 60} 秒</b></span><span>击败 <b>${state.run.stats.kills}</b></span><span>等级 <b>Lv.${levelAt(experience(state.run))}</b></span><span>区域 <b>${state.run.progress.clearedRooms.length}</b></span><span>永久天赋点 <b>+${settlement.points}</b></span><span>晶石 <b>+${settlement.shards}</b></span></div>`;
   ui.settlement.classList.remove('hidden');
   state.modal = 'settlement'; state.paused = true;
@@ -497,11 +751,20 @@ function bankRelics() {
   }
 }
 
-function endRun(status) {
+async function endRun(status) {
   if (!state.run || state.run.status !== 'active' || !bankRelics()) return;
   state.run.status = status;
   settleRun(state.run, state.meta);
   saveMeta(state.meta);
+  let banked = null;
+  try { banked = await bankRunCoins(state.run.id, state.run.coins || 0); }
+  catch (error) { banked = { ok: false, reason: error.message }; }
+  if (!banked?.ok) {
+    state.endingStatus = status;
+    state.run.status = 'active';
+    showModal('金币保存失败', `<p>${banked?.reason || '金币尚未写入主城钱包'}。当前不会清理远征，请释放浏览器存储空间后重试。</p><button data-dialog="retry-end" class="primary-button">重试保存并结算</button>`);
+    return;
+  }
   if (!saveGame()) {
     state.endingStatus = status;
     state.run.status = 'active';
@@ -519,6 +782,7 @@ function endRun(status) {
 
 function returnToLanding() {
   cancelBowDraw();
+  skillEffects.clear();
   saveGame();
   state.started = false; state.paused = false; state.modal = null;
   ui.hud.classList.add('hidden'); ui.settlement.classList.add('hidden'); ui.reward.classList.add('hidden'); ui.modal.classList.add('hidden');
@@ -531,6 +795,11 @@ function returnToLanding() {
 }
 
 function refreshLanding() {
+  const route = EXPEDITION_MAPS[selectedMap];
+  ui.landingMapEyebrow.textContent = route.hero[0];
+  ui.landingMapTitle.innerHTML = route.hero[1];
+  ui.landingMapCopy.textContent = route.hero[2];
+  ui.mapLegendMain.textContent = route.name;
   ui.continueBtn.disabled = !hasContinueRun();
   ui.talentPoints.textContent = `${state.meta.talentPoints} 天赋点`;
   ui.characterCards.innerHTML = Object.values(CHARACTERS).map((character) => `<button data-character="${character.id}" aria-pressed="${character.id === selectedCharacter}" style="--character:${character.color}"><span>${character.title}</span><strong>${character.name}</strong><p>${character.description}</p><b>${character.skillName} · ${character.cooldown}s</b></button>`).join('');
@@ -538,7 +807,8 @@ function refreshLanding() {
 
 function startRun(characterId) {
   if (hasContinueRun()) { continueRun(); return; }
-  state.run = createRun(characterId, state.meta, createRunSeed());
+  state.run = createRun(characterId, state.meta, createRunSeed(), selectedMap);
+  localStorage.setItem('voxel-frontier-selected-map-v1', selectedMap);
   try { syncRunFromShared(state.run); }
   catch (error) { state.run = null; toast(`共享背包读取失败：${error.message}`, 'error'); return; }
   const reservation = reserveSupplies(state.run.id);
@@ -551,14 +821,14 @@ function startRun(characterId) {
     setupWorld();
   } catch (error) {
     cancelSuppliesClaim(state.run.id);
-    state.combat?.clear(); state.boss?.clear(); state.world?.group.removeFromParent();
+    state.combat?.clear(); state.boss?.clear(); skillEffects.clear(); state.world?.group.removeFromParent();
     state.run = null; state.started = false;
     ui.hud.classList.add('hidden'); ui.landing.classList.remove('hidden');
     toast(`远征创建失败，仓库物资已恢复：${error.message}`, 'error');
     return;
   }
   try { commitSuppliesClaim(state.run.id); } catch { /* Recovery commits the reservation from the saved run. */ }
-  toast(`探索开始 · ${CHARACTERS[state.run.characterId].name}${supplies.planks + supplies.crystal_round + supplies.medkit ? ' · 仓库物资已取用' : ''}`);
+  toast(`探索开始 · ${state.run.routeName} · ${CHARACTERS[state.run.characterId].name}${supplies.planks + supplies.crystal_round + supplies.medkit ? ' · 仓库物资已取用' : ''}`);
 }
 
 function continueRun() {
@@ -577,8 +847,9 @@ function setupWorld() {
     entry.group.removeFromParent();
   }
   if (state.world) state.world.group.removeFromParent();
-  state.combat?.clear(); state.boss?.clear();
+  state.combat?.clear(); state.boss?.clear(); skillEffects.clear();
   state.world = new ChapterWorld(scene, state.run);
+  atmosphere.setPalette((state.run.themeVersion === ROUTE_THEME_VERSION ? EXPEDITION_MAPS[state.run.routeId] : EXPEDITION_MAPS.mine_line)?.environment);
   mapSurface = null;
   const spawn = state.run.player?.position ? new THREE.Vector3(...state.run.player.position) : state.world.getSpawn();
   player.position.copy(spawn);
@@ -604,7 +875,6 @@ function setupWorld() {
         rollUpgradeOffers(state.run, 'elite');
       }
       rewardLevelUps(before);
-      checkRoomClear(enemy.room);
       saveGame();
     },
     onPickup: (drop) => {
@@ -613,6 +883,7 @@ function setupWorld() {
       else if (drop.type === 'relic') { state.run.relicFragments++; toast('拾取遗迹碎片 +1'); }
       saveGame();
     },
+    onSkill: (type, data) => skillEffects.trigger(type, data),
     onSound: () => {},
   });
   state.boss = new BossController(scene, state.world, {
@@ -623,12 +894,15 @@ function setupWorld() {
     onVictory: () => {
       state.run.progress.bossDefeated = true;
       state.run.progress.hanakoDefeated = true;
+      state.run.waves.phase = 'done';
+      state.run.waves.remaining = 0;
       state.run.relicFragments += 3;
       endRun('victory');
     },
     toast,
   });
   state.combat.setBoss(state.boss);
+  state.combat.setDifficulty(difficultyLevel());
   state.combat.restore(state.run.combat);
   if (!(state.run.progress.hanakoDefeated && state.run.boss?.state === 'defeated')) state.boss.restore(state.run.boss);
   spawnCampLife();
@@ -639,6 +913,7 @@ function setupWorld() {
   state.started = true; state.paused = false; state.modal = null; state.selectedSlot = Math.max(0, slotWeapons.indexOf(state.run.weaponId));
   weaponView.setCharacter(state.run.characterId);
   weaponView.setWeapon(state.run.weaponId);
+  weaponView.setOffhand(state.run.offhand);
   state.bowDraw = null;
   if (state.run.reload) weaponView.startReload(state.run.reload.remaining);
   state.controlDelay = 0.8; state.combatReady = false; state.finished = false;
@@ -646,7 +921,7 @@ function setupWorld() {
   $('#pause-screen').classList.add('hidden');
   $('#inventory-screen').classList.add('hidden');
   ui.landing.classList.add('hidden'); ui.hud.classList.remove('hidden'); ui.settlement.classList.add('hidden'); ui.reward.classList.add('hidden'); ui.modal.classList.add('hidden');
-  spawnRoom(roomForZone(state.zone));
+  initWaves();
   syncCamera(); updateDaylight(); updateHud(); drawMinimap(); saveGame();
   if (state.run.pendingReward) showReward();
 }
@@ -673,7 +948,7 @@ function retryBoss() {
   state.boss.clear();
   for (const projectile of state.combat.projectiles) projectile.mesh.removeFromParent();
   state.combat.projectiles.length = 0;
-  toast('华子橙暂退 · 回到装卸站门口后可重试');
+  toast(`${run.layout.finalBoss === 'hanako' ? '华子橙' : '矿脉巨像'}暂退 · 回到装卸区门口后可重试`);
   saveGame();
 }
 
@@ -795,7 +1070,7 @@ function updateTarget() {
   else if (state.target.id === BLOCK.ANVIL) text = '右键 · 转动闸阀';
   else if (state.target.id === BLOCK.FENCE_GATE) text = '右键 · 打开捷径';
   else if (state.target.previous && state.world.getBlock(state.target.previous.x, state.target.previous.y, state.target.previous.z) === BLOCK.WATER) text = '右键 / B · 收起桶水';
-  else if (state.selectedSlot === 4 && state.target.previous) text = '左键 · 挖掘或回收　右键 · 放置木板';
+  else if (state.selectedSlot === 4 && state.target.previous) text = `左键 · 回收方块（+${SELL_PRICES.planks} 金币）　右键 · 放置木板`;
   else if (state.selectedSlot === 6 && state.target.previous && state.run.bucketWater > 0) text = '右键 / B · 倒出桶水';
   prompt.textContent = text; prompt.classList.toggle('hidden', !text);
 }
@@ -815,11 +1090,10 @@ function mineBlock() {
   if (!cell || cell.type !== 'block') return;
   const placed = state.run.placedBlocks.find((entry) => entry[0] === cell.x && entry[1] === cell.y && entry[2] === cell.z);
   if (placed) {
-    if (state.run.blocks >= MAX_BUILDING_BLOCKS) { toast('木板已满'); return; }
     if (!state.world.setBlock(cell.x, cell.y, cell.z, BLOCK.AIR)) return;
     state.run.placedBlocks = state.run.placedBlocks.filter((entry) => entry !== placed);
-    state.run.blocks++;
-    toast('木板已回收'); saveGame(); return;
+    addCoins(state.run, SELL_PRICES.planks);
+    toast(`方块已回收 · +${SELL_PRICES.planks} 金币`); saveGame(); return;
   }
   if (cell.id === BLOCK.EMERALD_ORE && state.zone === 'mine') {
     if (!state.world.setBlock(cell.x, cell.y, cell.z, BLOCK.AIR)) return;
@@ -923,16 +1197,49 @@ function selectSlot(index) {
   return true;
 }
 
+function recipeIconId(id) {
+  return { blocks: 'planks', repairKits: 'repair_kit', medkits: 'medkit', ammoReserve: 'crystal_round' }[id] || id;
+}
+
+function recipeSlotMarkup(stack) {
+  if (!stack) return '<div class="slot empty"></div>';
+  const iconId = recipeIconId(stack.id);
+  const count = stack.count > 1 ? `<span class="slot-count">${stack.count}</span>` : '';
+  return `<div class="slot"><img src="${getItemIcon(iconId)}" alt="" />${count}</div>`;
+}
+
 function renderCrafting() {
   const inventory = loadSharedInventory();
-  const stacks = [...inventory.slots, inventory.offhand, ...inventory.armor].filter(Boolean);
-  $('#shared-bag').innerHTML = stacks.length ? stacks.map((stack) => {
-    const item = ITEMS[stack.id];
-    const durability = Number.isFinite(stack.durability) && item?.durability ? ` · 耐久 ${Math.max(0, Math.ceil(stack.durability))}/${item.durability}` : '';
-    return `<span style="color:${item?.color || '#d9e5da'}">${item?.name || stack.id} ×${stack.count}${durability}</span>`;
-  }).join('') : '<span>背包为空</span>';
-  $('#materials-list').innerHTML = Object.entries(MATERIALS).map(([id, name]) => `<span>${name} <b>${state.run.materials[id] || 0}</b></span>`).join('') + `<span>遗迹碎片 <b>${state.run.relicFragments}</b></span>`;
-  $('#recipe-list').innerHTML = RECIPES.map((recipe) => `<button data-recipe="${recipe.id}" ${canCraft(state.run, recipe.id) ? '' : 'disabled'}><strong>${recipe.name} ×${recipe.output.count}</strong><small>${recipe.ingredients.map(({ id, count }) => `${CRAFT_ITEM_NAMES[id]} ×${count}`).join(' · ')}</small></button>`).join('');
+  renderSharedInventoryParts({
+    grid: $('#shared-inventory-grid'),
+    armor: $('#shared-armor-grid'),
+    offhand: $('#shared-offhand-slot'),
+  }, inventory, ITEMS, getItemIcon);
+  const selected = RECIPES.find((recipe) => recipe.id === state.selectedRecipe) || RECIPES[0];
+  state.selectedRecipe = selected.id;
+  const ingredientSlots = [...selected.ingredients.map((ingredient) => ({ id: ingredient.id, count: ingredient.count }))];
+  while (ingredientSlots.length < 4) ingredientSlots.push(null);
+  $('#craft-grid').innerHTML = ingredientSlots.map(recipeSlotMarkup).join('');
+  $('#craft-output').innerHTML = recipeSlotMarkup({ id: selected.output.id, count: selected.output.count });
+  $('#selected-recipe-name').textContent = selected.name;
+  $('#craft-selected-btn').textContent = canCraft(state.run, selected.id) ? '合成' : '材料不足';
+  $('#craft-selected-btn').disabled = !canCraft(state.run, selected.id);
+  $('#recipe-count').textContent = `${RECIPES.length} 个配方`;
+  $('#recipe-list').innerHTML = RECIPES.map((recipe) => `<button data-recipe="${recipe.id}" class="recipe-card${recipe.id === selected.id ? ' active' : ''}"><img src="${getItemIcon(recipeIconId(recipe.output.id))}" alt="" /><span><strong>${recipe.name} ×${recipe.output.count}</strong><small>${recipe.ingredients.map(({ id, count }) => `${CRAFT_ITEM_NAMES[id]} ×${count}`).join(' · ')}</small></span><b>${canCraft(state.run, recipe.id) ? '可合成' : '缺材料'}</b></button>`).join('');
+  const requirements = selected.ingredients.map(({ id, count }) => {
+    const owned = quickItemCount(id);
+    return `<div class="requirement-row"><span><img src="${getItemIcon(recipeIconId(id))}" alt="" />${CRAFT_ITEM_NAMES[id]}</span><b class="${owned < count ? 'missing' : ''}">${owned} / ${count}</b></div>`;
+  }).join('');
+  $('#recipe-detail').innerHTML = `<div class="recipe-detail-inner"><h3>${selected.name}</h3>${requirements}<p>选择左侧“合成”按钮制作物品，产物会立即写入共享背包。</p></div>`;
+  $('#held-item-preview').innerHTML = `<img src="${getItemIcon(state.run.weaponId)}" alt="" />`;
+}
+
+function craftSelectedRecipe() {
+  const result = craftItem(state.run, state.selectedRecipe);
+  toast(result.ok ? `已合成：${result.recipe.name}` : result.reason, result.ok ? 'info' : 'error');
+  if (result.ok) saveGame();
+  renderCrafting();
+  updateHud();
 }
 
 function cancelBowDraw() {
@@ -998,15 +1305,51 @@ function attack() {
   updateHud();
 }
 
+function applyCharacterChange(characterId) {
+  if (!CHARACTERS[characterId] || state.zone !== 'camp') return false;
+  const previousMax = state.run.maxHp || CHARACTERS[state.run.characterId].maxHp;
+  state.run.characterId = characterId;
+  state.run.maxHp = CHARACTERS[characterId].maxHp + (state.run.talents?.vitality || 0) * 12;
+  state.run.hp = Math.max(1, Math.min(state.run.maxHp, Math.round((state.run.hp || previousMax) / previousMax * state.run.maxHp)));
+  state.run.weaponId = CHARACTERS[characterId].startingWeapon;
+  state.run.cooldowns.fire = 0;
+  state.run.cooldowns.swap = 2;
+  state.run.reload = null;
+  state.selectedSlot = Math.max(0, slotWeapons.indexOf(state.run.weaponId));
+  selectedCharacter = characterId;
+  localStorage.setItem('voxel-frontier-selected-character-v1', characterId);
+  weaponView.setCharacter(characterId);
+  weaponView.setWeapon(state.run.weaponId);
+  toast(`已切换为 ${CHARACTERS[characterId].name}`);
+  updateHud(); saveGame();
+  return true;
+}
+
+function showCharacterSelect() {
+  if (state.zone !== 'camp') { toast('只能在补给营地切换角色'); return; }
+  const cards = Object.values(CHARACTERS).map((character) => `<button data-select-character="${character.id}" aria-pressed="${character.id === state.run.characterId}" style="--character:${character.color}"><span>${character.title}</span><strong>${character.name}</strong><p>${character.description}</p><b>${character.skillName} · ${character.cooldown}s</b></button>`).join('');
+  showModal('切换探索者', `<p>在补给营地切换角色，生命比例保留，主手武器与技能同步更换。</p><div class="talent-grid">${cards}</div>`);
+}
+
 function swapCharacter() {
   if (state.zone !== 'camp') { toast('只能在补给营地切换角色'); return; }
   if (state.run.cooldowns.swap > 0) return;
   const ids = Object.keys(CHARACTERS);
-  state.run.characterId = ids[(ids.indexOf(state.run.characterId) + 1) % ids.length];
-  weaponView.setCharacter(state.run.characterId);
-  state.run.cooldowns.swap = 2;
-  toast(`切换为 ${CHARACTERS[state.run.characterId].name} · 冷却共享`);
-  updateHud(); saveGame();
+  applyCharacterChange(ids[(ids.indexOf(state.run.characterId) + 1) % ids.length]);
+}
+
+function cycleGun(direction = 1) {
+  if (!state.run || state.paused || state.modal) return;
+  const guns = ['crystal_pistol', 'crystal_rifle'].filter((id) => isWeaponOwned(state.run, id));
+  if (guns.length < 2) return;
+  const current = guns.indexOf(state.run.weaponId);
+  const next = guns[(current + (direction >= 0 ? 1 : -1) + guns.length) % guns.length];
+  state.run.weaponId = next;
+  state.selectedSlot = slotWeapons.indexOf(next);
+  cancelBowDraw();
+  weaponView.setWeapon(next);
+  updateHud();
+  toast(`切换武器 · ${WEAPONS[next].name}`);
 }
 
 function bindUi() {
@@ -1025,13 +1368,34 @@ function bindUi() {
     } else startRun(selectedCharacter);
   });
   ui.modal.addEventListener('click', (event) => {
+    const selectCharacter = event.target.closest('[data-select-character]')?.dataset.selectCharacter;
+    if (selectCharacter) {
+      if (applyCharacterChange(selectCharacter)) closeModal();
+      return;
+    }
+    const quickBuy = event.target.closest('[data-quick-buy]')?.dataset.quickBuy;
+    const quickSell = event.target.closest('[data-quick-sell]')?.dataset.quickSell;
+    if (quickBuy) {
+      const result = buyItem(state.run, quickBuy, state.meta);
+      toast(result.ok ? '购买成功' : result.reason, result.ok ? 'info' : 'error');
+      if (result.ok) saveGame();
+      showQuickShop(); updateHud();
+      return;
+    }
+    if (quickSell) {
+      const result = sellItem(state.run, quickSell, 1);
+      toast(result.ok ? `回收成功 · +${result.total} 金币` : result.reason, result.ok ? 'info' : 'error');
+      if (result.ok) saveGame();
+      showQuickShop(); updateHud();
+      return;
+    }
     const dialog = event.target.closest('[data-dialog]')?.dataset.dialog;
     const shop = event.target.closest('[data-shop]')?.dataset.shop;
     const talent = event.target.closest('[data-talent]')?.dataset.talent;
     if (dialog === 'close') closeModal();
     else if (dialog === 'restart') { closeModal(); startRun(selectedCharacter); }
     else if (dialog === 'retry-end') { closeModal(); endRun(state.endingStatus); }
-    else if (dialog === 'swap') { swapCharacter(); closeModal(); }
+    else if (dialog === 'swap') showCharacterSelect();
     else if (dialog === 'supply') {
       if (state.run.progress.suppliesClaimed) { toast('本局补给已经领取'); return; }
       state.run.progress.suppliesClaimed = true;
@@ -1054,6 +1418,10 @@ function bindUi() {
   $('#pause-return').addEventListener('click', returnToLanding);
   $('#manual-save').addEventListener('click', () => { if (saveGame()) $('#save-status').textContent = '本局与共享背包已保存'; });
   $('#pause-resume').addEventListener('click', () => { $('#pause-screen').classList.add('hidden'); state.paused = false; renderer.domElement.requestPointerLock(); });
+  $('#pause-character-btn').addEventListener('click', () => {
+    if (state.zone !== 'camp') { toast('只能在补给营地切换角色'); return; }
+    $('#pause-screen').classList.add('hidden'); state.paused = false; showCharacterSelect();
+  });
   $('#checkpoint-btn').addEventListener('click', () => { $('#pause-screen').classList.add('hidden'); state.paused = false; respawnCheckpoint(); });
   $('#abandon-expedition').addEventListener('click', () => {
     if (!bankRelics()) return;
@@ -1063,19 +1431,21 @@ function bindUi() {
     else returnToLanding();
   });
   $('#inventory-close').addEventListener('click', closeModal);
+  $('#inventory-done-btn').addEventListener('click', closeModal);
+  $('#craft-selected-btn').addEventListener('click', craftSelectedRecipe);
   $('#inventory-screen').addEventListener('click', (event) => {
-    const slot = event.target.closest('[data-slot]');
-    if (slot && selectSlot(Number(slot.dataset.slot))) closeModal();
-    const recipe = event.target.closest('[data-recipe]');
+    const recipe = event.target.closest('[data-recipe]')?.dataset.recipe;
     if (recipe) {
-      const result = craftItem(state.run, recipe.dataset.recipe);
-      $('#craft-status').textContent = result.ok ? `已合成：${result.recipe.name}` : result.reason;
-      if (result.ok) saveGame();
+      state.selectedRecipe = recipe;
       renderCrafting();
-      updateHud();
     }
   });
   renderer.domElement.addEventListener('click', () => { if (state.started && !state.paused && !document.pointerLockElement) renderer.domElement.requestPointerLock(); });
+  renderer.domElement.addEventListener('wheel', (event) => {
+    if (!state.started || state.paused || state.modal) return;
+    event.preventDefault();
+    cycleGun(event.deltaY);
+  }, { passive: false });
   renderer.domElement.addEventListener('mousedown', (event) => {
     if (!state.started || state.paused || state.modal) return;
     if (event.button === 0) attack();
@@ -1083,10 +1453,24 @@ function bindUi() {
       if (state.selectedSlot === 6) useBucket();
       else if (state.target?.type === 'npc' || [BLOCK.CHEST, BLOCK.BROKEN_RAIL, BLOCK.ANVIL, BLOCK.FENCE_GATE].includes(state.target?.id)) interact();
       else if (state.selectedSlot === 4) placeBlock();
-      else state.combat.blocking = true;
+      else if (state.run.offhand === 'shield') {
+        state.combat.blocking = true;
+        weaponView.setBlocking(true);
+      } else if (state.run.offhand) {
+        if (state.combat.offhandAttack(player, camera, state.run)) {
+          weaponView.offhandAttack();
+          saveGame();
+          updateHud();
+        }
+      }
     }
   });
-  document.addEventListener('mouseup', (event) => { if (event.button === 2 && state.combat) state.combat.blocking = false; });
+  document.addEventListener('mouseup', (event) => {
+    if (event.button === 2 && state.combat) {
+      state.combat.blocking = false;
+      weaponView.setBlocking(false);
+    }
+  });
   document.addEventListener('contextmenu', (event) => event.preventDefault());
   document.addEventListener('mousemove', (event) => {
     if (document.pointerLockElement !== renderer.domElement || state.paused || state.modal) return;
@@ -1098,9 +1482,9 @@ function bindUi() {
   });
   document.addEventListener('pointerlockchange', () => {
     if (document.pointerLockElement === renderer.domElement) { pointerLockAt = performance.now(); state.combatReady = true; }
-    else { state.combatReady = false; cancelBowDraw(); keys.clear(); if (state.combat) state.combat.blocking = false; }
+    else { state.combatReady = false; cancelBowDraw(); keys.clear(); if (state.combat) state.combat.blocking = false; weaponView.setBlocking(false); }
   });
-  window.addEventListener('blur', () => { state.combatReady = false; cancelBowDraw(); keys.clear(); if (state.combat) state.combat.blocking = false; });
+  window.addEventListener('blur', () => { state.combatReady = false; cancelBowDraw(); keys.clear(); if (state.combat) state.combat.blocking = false; weaponView.setBlocking(false); });
   document.addEventListener('keydown', (event) => {
     if (event.code === 'Escape') {
       if (state.modal === 'reward' || state.modal === 'settlement') return;
@@ -1108,16 +1492,21 @@ function bindUi() {
       else if (state.started) { cancelBowDraw(); state.paused = true; if (saveGame()) $('#save-status').textContent = '本局与共享背包已保存'; $('#pause-screen').classList.remove('hidden'); if (document.pointerLockElement) document.exitPointerLock(); }
       return;
     }
+    if (event.code === 'KeyB') {
+      if (state.quickShopOpen) closeModal();
+      else if (state.started && !state.paused) showQuickShop();
+      return;
+    }
     if (!state.started || state.paused || state.modal) return;
     keys.add(event.code);
     if (event.repeat) return;
     if (event.code === 'KeyQ') { if (state.combatReady) state.combat.useSkill(player, camera, state.run); }
     else if (event.code === 'KeyR') reloadWeapon();
-    else if (event.code === 'KeyB') useBucket();
+    else if (event.code === 'KeyF') cycleOffhand();
     else if (event.code === 'Tab') { event.preventDefault(); swapCharacter(); }
     else if (event.code === 'KeyE') {
       cancelBowDraw();
-      renderCrafting(); $('#craft-status').textContent = '';
+      renderCrafting();
       state.modal = 'inventory'; state.paused = true; $('#inventory-screen').classList.remove('hidden');
       if (document.pointerLockElement) document.exitPointerLock();
     }
@@ -1133,6 +1522,7 @@ function animate() {
   requestAnimationFrame(animate);
   const delta = Math.min(clock.getDelta(), 0.05);
   if (state.started && state.run) {
+    if (state.run.status === 'active' && (!state.paused || state.modal === 'reward')) updateWaves(delta);
     if (!state.paused && !state.modal && state.run.status === 'active') {
       state.run.elapsedMs += delta * 1000;
       state.controlDelay = Math.max(0, state.controlDelay - delta);
@@ -1150,14 +1540,6 @@ function animate() {
           state.world.updateFluids(delta);
           state.world.updateChunks(player.position);
           enterZone(zoneFromPosition(player.position.x, player.position.z));
-          spawnRoom(roomForZone(state.zone));
-          if (!state.run.progress.spawnedRooms.includes('camp') && !isSafeZone(player.position.x, player.position.z)) spawnRoom('camp');
-          checkRoomClear(roomForZone(state.zone));
-          const { x, y, z } = player.position;
-          const inArena = Math.abs(x) <= 12 && y >= 58.5 && y < 64 && z >= 114 && z < 134;
-          if (inArena && state.boss.state === 'dormant' && !state.run.progress.bossDefeated) {
-            state.boss.spawn(state.run.layout.bossVariation, state.run.layout.finalBoss || 'colossus');
-          }
           state.run.cooldowns.swap = Math.max(0, state.run.cooldowns.swap - delta);
           state.saveTimer += delta;
           if (state.saveTimer >= 10) { state.saveTimer = 0; saveGame(); }
@@ -1170,6 +1552,7 @@ function animate() {
     if (state.hudTimer >= 0.1) { state.hudTimer = 0; updateDaylight(); updateHud(); drawMinimap(); }
   }
   weaponView.update(state.paused || state.modal ? 0 : delta);
+  skillEffects.update(delta, player, state.run?.characterId, state.run?.status === 'active' && state.run.cooldowns.skill <= 0, camera, state.paused || state.modal);
   if (state.started && state.run) {
     atmosphere.update(skyMinutes, skyDaylight, camera.position, skyInMine);
     if (!skyInMine) scene.fog.color.copy(atmosphere.horizonColor);

@@ -16,6 +16,66 @@
   color: var(--accent);
 }
 
+#offhand-display {
+  color: var(--mint);
+}
+
+.quick-shop-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0 18px;
+}
+
+.quick-shop-grid button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, .035);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.quick-shop-grid button:hover:not(:disabled) {
+  border-color: var(--gold);
+  background: rgba(231, 197, 111, .08);
+}
+
+.quick-shop-grid button:disabled {
+  opacity: .42;
+  cursor: default;
+}
+
+.quick-shop-grid img {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  image-rendering: pixelated;
+}
+
+.quick-shop-grid span {
+  min-width: 0;
+  font-size: 12px;
+}
+
+.quick-shop-grid small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+@media (max-width: 560px) {
+  .quick-shop-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 #world-time {
   color: var(--muted);
   margin-left: auto;
@@ -46,9 +106,18 @@
 
 #skill-btn {
   display: inline-flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
-  min-width: 116px;
+  gap: 4px 8px;
+  min-width: 148px;
+}
+
+#skill-range {
+  flex-basis: 100%;
+  color: var(--mint);
+  font-size: 9px;
+  font-weight: 400;
+  text-align: left;
 }
 
 .inventory-card h3 {
@@ -81,9 +150,10 @@
 }
 
 .shared-bag span {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 8px;
   min-width: 0;
   padding: 8px;
   border-radius: 7px;
@@ -91,8 +161,23 @@
   font-size: 12px;
 }
 
+.shared-bag img {
+  grid-row: 1 / 3;
+  width: 32px;
+  height: 32px;
+  image-rendering: pixelated;
+}
+
+.shared-bag em {
+  overflow: hidden;
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .shared-bag b {
   color: var(--mint);
+  font-size: 10px;
   white-space: nowrap;
 }
 

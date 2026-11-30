@@ -100,6 +100,14 @@ export class WeaponView {
     this.shield.position.set(-0.48, -0.38, -0.62);
     this.shield.visible = false;
     this.camera.add(this.shield);
+    this.offhand = new THREE.Group();
+    this.offhand.position.set(-0.42, -0.32, -0.66);
+    this.camera.add(this.offhand);
+    this.offhandId = null;
+    this.offhandModel = null;
+    this.offhandBaseRotation = new THREE.Euler();
+    this.offhandTimer = 0;
+    this.blocking = false;
     this.current = 'iron_sword';
     this.action = null;
     this.nockTimer = 0;
@@ -109,7 +117,31 @@ export class WeaponView {
   }
 
   setCharacter(characterId) {
-    this.shield.visible = characterId === 'aolan';
+    this.characterId = characterId;
+  }
+
+  setOffhand(weaponId) {
+    this.offhandId = weaponId || null;
+    this.offhand.clear();
+    this.offhandModel = null;
+    this.shield.visible = weaponId === 'shield';
+    if (!weaponId || weaponId === 'shield' || !this.models[weaponId]) return;
+    const model = this.models[weaponId].clone(true);
+    model.visible = true;
+    model.scale.setScalar(0.72);
+    model.rotation.set(-0.2, 0.2, 0.35);
+    this.offhandBaseRotation.copy(model.rotation);
+    this.offhand.add(model);
+    this.offhandModel = model;
+  }
+
+  setBlocking(value) {
+    this.blocking = Boolean(value) && this.offhandId === 'shield';
+  }
+
+  offhandAttack() {
+    if (!this.offhandId || this.offhandId === 'shield') return;
+    this.offhandTimer = 0.32;
   }
 
   setWeapon(weaponId) {
@@ -169,7 +201,26 @@ export class WeaponView {
 
   update(delta) {
     this.time += delta;
+    this.offhandTimer = Math.max(0, this.offhandTimer - delta);
     const bob = Math.sin(this.time * 2.2) * 0.008;
+    this.offhand.position.set(-0.42, -0.32 + bob, -0.66);
+    this.offhand.rotation.set(0, 0, 0);
+    this.shield.position.set(-0.48, -0.38 + bob, -0.62);
+    this.shield.rotation.set(0.05, 0.35, -0.1);
+    if (this.blocking) {
+      this.shield.position.set(-0.22, -0.16, -0.52);
+      this.shield.rotation.set(0.08, 0.12, 0.04);
+    }
+    if (this.offhandModel) {
+      this.offhandModel.rotation.copy(this.offhandBaseRotation);
+      if (this.offhandTimer > 0) {
+        const progress = 1 - this.offhandTimer / 0.32;
+        const swing = Math.sin(progress * Math.PI);
+        this.offhandModel.rotation.x -= swing * 0.9;
+        this.offhandModel.rotation.z -= swing * 0.45;
+        this.offhand.position.z -= swing * 0.18;
+      }
+    }
     this.root.position.set(0.4, -0.34 + bob, -0.68);
     this.root.rotation.set(0, 0, 0);
     const model = this.models[this.current];

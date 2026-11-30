@@ -207,6 +207,14 @@ export function createAtmosphere(scene) {
     clouds.instanceMatrix.needsUpdate = true;
   }
 
+  function setPalette(environment = {}) {
+    if (environment.daySky) palette.dayTop.set(environment.daySky);
+    if (environment.nightSky) palette.nightTop.set(environment.nightSky);
+    if (environment.dayFog) palette.dayHorizon.set(environment.dayFog);
+    if (environment.nightFog) palette.nightHorizon.set(environment.nightFog);
+    if (environment.groundLight) palette.dayGround.set(environment.groundLight);
+  }
+
   function update(minutes, daylight, cameraPosition, inMine) {
     if (lastMinutes === null) clockMinutes = minutes;
     else clockMinutes += THREE.MathUtils.euclideanModulo(minutes - lastMinutes + 720, 1440) - 720;
@@ -236,5 +244,5 @@ export function createAtmosphere(scene) {
     placeClouds(Math.floor((cameraPosition.x - driftX) / TILE), Math.floor((cameraPosition.z - driftZ) / TILE));
   }
 
-  return { update, horizonColor: uniforms.horizon.value };
+  return { update, horizonColor: uniforms.horizon.value, setPalette };
 }

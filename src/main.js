@@ -15,6 +15,7 @@ import { VILLAGE_QUEST, REBUILD_QUEST_ID, TOWER_QUEST_ID, SUPPLY_QUEST_ID, QUEST
 import { loadWorldLibrary, getWorldSave, saveWorld, createWorldSlot, deleteWorldSlot, setLastPlayedWorld, WorldSaveConflictError, WorldSaveDeletedError } from './saves.js';
 import { createExplorationState, restoreExplorationState, recordExploredChunk, discoverNearbyRuins, buildMapView, getRuinSite } from './exploration.js';
 import { loadSharedInventory, saveSharedInventory } from './shared-inventory.js';
+import { CHARACTERS } from './adventure/config.js';
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
@@ -37,6 +38,7 @@ const ui = {
   loadingText: $('#loading-text'),
   start: $('#start-screen'),
   pause: $('#pause-screen'),
+  character: $('#character-screen'),
   hud: $('#hud'),
   death: $('#death-screen'),
   armorGrid: $('#armor-grid'),
@@ -138,7 +140,6 @@ const state = {
   worldSwitchPending: false,
   worldSession: 0,
   pointerLockFailed: false,
-  lastPointerLockNoticeAt: -Infinity,
   ironPickupNoticeAt: -Infinity,
   dragSource: null,
   dragSnapshot: null,
@@ -322,11 +323,32 @@ const torchLights = Array.from({ length: 6 }, () => {
   return light;
 });
 const offhandView = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false, depthWrite: false }));
-offhandView.position.set(0.56, -0.43, -0.78);
+offhandView.position.set(-0.56, -0.43, -0.78);
 offhandView.scale.set(0.38, 0.38, 0.38);
 offhandView.visible = false;
 offhandView.renderOrder = 999;
 camera.add(offhandView);
+const shieldView = new THREE.Group();
+const shieldFaceMaterial = new THREE.MeshBasicMaterial({ color: '#8a5b35', depthTest: false, depthWrite: false, toneMapped: false });
+const shieldRimMaterial = new THREE.MeshBasicMaterial({ color: '#c8d0d2', depthTest: false, depthWrite: false, toneMapped: false });
+const shieldEmblemMaterial = new THREE.MeshBasicMaterial({ color: '#f0d27a', depthTest: false, depthWrite: false, toneMapped: false });
+const shieldPart = (size, position, material) => {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
+  mesh.position.set(...position);
+  mesh.renderOrder = material === shieldEmblemMaterial ? 1001 : material === shieldFaceMaterial ? 1000 : 999;
+  shieldView.add(mesh);
+};
+shieldPart([0.46, 0.5, 0.07], [0, 0, 0], shieldRimMaterial);
+shieldPart([0.38, 0.42, 0.025], [0, 0, 0.048], shieldFaceMaterial);
+shieldPart([0.52, 0.1, 0.075], [0, 0.22, 0], shieldRimMaterial);
+shieldPart([0.34, 0.12, 0.075], [0, -0.25, 0], shieldRimMaterial);
+shieldPart([0.075, 0.32, 0.025], [0, 0, 0.068], shieldEmblemMaterial);
+shieldPart([0.27, 0.07, 0.025], [0, 0.025, 0.069], shieldEmblemMaterial);
+shieldView.position.set(-0.56, -0.43, -0.78);
+shieldView.rotation.set(0.08, 0.28, 0.08);
+shieldView.scale.setScalar(0.72);
+shieldView.visible = false;
+camera.add(shieldView);
 scene.add(camera);
 const monsterManager = new MonsterManager(scene, { onDeath: (entity) => {
   dropMonsterLoot(entity);
@@ -677,7 +699,7 @@ function enterWorld() {
   $('#control-hints').style.opacity = '1';
   setTimeout(() => { $('#control-hints').style.opacity = '.45'; }, 12000);
   requestPointerLock();
-  toast(state.mode === 'creative' ? '创造模式：无限资源，空格上升，Shift 下降' : '先采集木材、制作面包并搭建带门的庇护所；天黑前插火把，也可自由探索村庄');
+  toast(state.mode === 'creative' ? '创造模式：无限资源，空格上升，Shift 下降' : 'WASD 移动 · 左键采集 · 右键放置 · E 背包');
 }
 
 function setPointerLockFailed(failed) {
@@ -685,26 +707,48 @@ function setPointerLockFailed(failed) {
   ui.pointerLockRetry.classList.toggle('hidden', !failed || !state.gameStarted || state.paused || Boolean(state.modal));
 }
 
-function notifyPointerLockFailure() {
-  const now = performance.now();
-  if (now - state.lastPointerLockNoticeAt < 1200) return;
-  state.lastPointerLockNoticeAt = now;
-  toast('浏览器未锁定鼠标，可点击“重试锁定鼠标”；方向键与鼠标挖放仍可使用', 'error');
-}
-
 function requestPointerLock(retry = false) {
   if (!state.gameStarted || state.paused || state.modal || (state.pointerLockFailed && !retry)) return;
   setPointerLockFailed(false);
   try {
     const result = renderer.domElement.requestPointerLock();
-    if (result?.catch) result.catch(() => {
-      setPointerLockFailed(true);
-      notifyPointerLockFailure();
-    });
+    if (result?.catch) result.catch(() => setPointerLockFailed(true));
   } catch {
     setPointerLockFailed(true);
-    notifyPointerLockFailure();
   }
+}
+
+function selectedSurvivalCharacter() {
+  const id = localStorage.getItem('voxel-frontier-selected-character-v1');
+  return CHARACTERS[id] ? id : 'aolan';
+}
+
+function refreshCharacterButton() {
+  $('#pause-character-btn').textContent = `切换角色 · ${CHARACTERS[selectedSurvivalCharacter()].name}`;
+}
+
+function showCharacterSelect() {
+  state.paused = true;
+  state.modal = 'character';
+  ui.pause.classList.add('hidden');
+  ui.character.classList.remove('hidden');
+  const selected = selectedSurvivalCharacter();
+  $('#character-options').innerHTML = Object.values(CHARACTERS).map((character) => `<button data-survival-character="${character.id}" aria-pressed="${character.id === selected}" style="--character:${character.color}"><span>${character.title}</span><strong>${character.name}</strong><small>${character.maxHp} HP · 移速 ${character.speed}</small><b>${character.skillName} · ${character.cooldown}s</b></button>`).join('');
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+
+function closeCharacterSelect() {
+  ui.character.classList.add('hidden');
+  state.modal = null;
+  ui.pause.classList.remove('hidden');
+  refreshCharacterButton();
+}
+
+function selectSurvivalCharacter(characterId) {
+  if (!CHARACTERS[characterId]) return;
+  localStorage.setItem('voxel-frontier-selected-character-v1', characterId);
+  closeCharacterSelect();
+  toast(`探索者已切换为 ${CHARACTERS[characterId].name}`);
 }
 
 function showPause() {
@@ -712,6 +756,7 @@ function showPause() {
   state.paused = true;
   state.mining = false;
   keys.clear();
+  refreshCharacterButton();
   ui.pointerLockRetry.classList.add('hidden');
   ui.pause.classList.remove('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
@@ -744,6 +789,7 @@ function finishBackToMenu() {
   keys.clear();
   if (document.pointerLockElement) document.exitPointerLock();
   ui.pause.classList.add('hidden');
+  ui.character.classList.add('hidden');
   ui.temporaryExit.classList.add('hidden');
   ui.saveConflict.classList.add('hidden');
   ui.saveFailure.classList.add('hidden');
@@ -2534,6 +2580,38 @@ function activeShieldStack() {
   return state.inventory.offhand?.id === 'shield' ? state.inventory.offhand : null;
 }
 
+function cycleOffhand() {
+  const stacks = [...state.inventory.slots, state.inventory.offhand].filter(Boolean);
+  const candidates = [];
+  const seen = new Set();
+  for (const stack of stacks) {
+    const item = ITEMS[stack.id];
+    if (!item || seen.has(stack.id)) continue;
+    if (!(item.tool === 'shield' || item.tool === 'sword' || item.tool === 'bow' || ['crystal_pistol', 'crystal_rifle'].includes(stack.id))) continue;
+    seen.add(stack.id);
+    candidates.push(stack.id);
+  }
+  if (!candidates.length) {
+    toast('背包中没有可切换的副手装备');
+    return;
+  }
+  const currentIndex = candidates.indexOf(state.inventory.offhand?.id);
+  const nextId = candidates[(currentIndex + 1) % candidates.length];
+  const slotIndex = state.inventory.slots.findIndex((stack) => stack?.id === nextId);
+  if (slotIndex < 0) {
+    toast(`副手 · ${ITEMS[nextId].name}`);
+    return;
+  }
+  const previous = state.inventory.offhand;
+  state.inventory.offhand = state.inventory.slots[slotIndex];
+  state.inventory.slots[slotIndex] = previous || null;
+  state.shieldBlocking = false;
+  state.saveDirty = true;
+  refreshHotbar();
+  renderInventory();
+  toast(`副手 · ${ITEMS[nextId].name}`);
+}
+
 function damageShield() {
   const shield = activeShieldStack();
   if (!shield) return;
@@ -2599,7 +2677,7 @@ function killPlayer(reason = '你倒在了荒野中') {
   fishingLine.visible = false;
   state.modal = 'death';
   state.paused = false;
-  ['inventory-screen', 'trade-screen', 'quest-log-screen', 'map-screen', 'enchant-screen', 'anvil-screen', 'help-screen', 'pause-screen'].forEach((id) => $(`#${id}`).classList.add('hidden'));
+  ['inventory-screen', 'trade-screen', 'quest-log-screen', 'map-screen', 'enchant-screen', 'anvil-screen', 'help-screen', 'character-screen', 'pause-screen'].forEach((id) => $(`#${id}`).classList.add('hidden'));
   ui.death.classList.remove('hidden');
   $('#death-reason').textContent = reason;
   $('#death-respawn-info').textContent = `全部物品已掉落在 ${Math.floor(player.position.x)}, ${Math.floor(player.position.y)}, ${Math.floor(player.position.z)}。重生后可返回拾取。`;
@@ -3639,6 +3717,7 @@ function closeModal() {
   }
   if (state.modal === 'save-conflict') return closeSaveConflict();
   if (state.modal === 'save-failure') return closeSaveFailure();
+  if (state.modal === 'character') return closeCharacterSelect();
   if (state.modal === 'inventory') returnCraftItems();
   else returnCursorItem();
   state.modal = null;
@@ -3678,8 +3757,10 @@ function slotMarkup(stack, { container = '', index = 0, number = false, label = 
 
 function updateOffhandView() {
   const stack = state.inventory.offhand;
-  offhandView.visible = Boolean(stack) && state.gameStarted && !state.paused && !state.modal;
-  if (!stack) return;
+  const shieldEquipped = stack?.id === 'shield' || state.inventory.heldItem()?.id === 'shield';
+  offhandView.visible = Boolean(stack && stack.id !== 'shield') && state.gameStarted && !state.paused && !state.modal;
+  shieldView.visible = shieldEquipped && state.gameStarted && !state.paused && !state.modal;
+  if (!stack || stack.id === 'shield') return;
   if (!offhandTextureCache.has(stack.id)) {
     const texture = new THREE.TextureLoader().load(getItemIcon(stack.id));
     texture.colorSpace = THREE.SRGBColorSpace;
@@ -3745,7 +3826,7 @@ function renderInventory() {
   const selectedStack = state.inventory.slots[state.inventory.selected];
   const selectedFood = selectedStack && ITEMS[selectedStack.id]?.type === 'food' ? ITEMS[selectedStack.id] : null;
   $('#eat-food-btn').disabled = !selectedFood || state.survival.dead || state.survival.hunger >= MAX_HUNGER || state.survival.eatCooldown > 0;
-  $('#eat-food-btn').textContent = selectedFood ? `食用${selectedFood.name}（F）` : '食用选中食物（F）';
+  $('#eat-food-btn').textContent = selectedFood ? `食用${selectedFood.name}` : '食用选中食物';
   const selected = RECIPES.find((recipe) => recipe.id === state.selectedRecipe) || RECIPES[0];
   $('#selected-recipe-name').textContent = selected.name;
   $('#fill-recipe-btn').textContent = state.mode === 'creative' ? '获取材料' : '自动填入配方';
@@ -4571,6 +4652,9 @@ function refreshHud() {
   $('#time-text').textContent = `${hours}:${minutes}`;
   const phase = state.timeOfDay < 0.2 || state.timeOfDay >= 0.82 ? '夜晚' : state.timeOfDay < 0.32 ? '清晨' : state.timeOfDay < 0.68 ? '白昼' : '黄昏';
   $('#day-text').textContent = `第 ${state.day} 天 · ${phase}`;
+  const blocking = Boolean(state.shieldBlocking && activeShieldStack());
+  $('#offhand-hud').classList.toggle('blocking', blocking);
+  $('#offhand-hud > span').textContent = blocking ? '格挡中' : '副手';
   $('#time-icon').className = `time-icon ${phase === '夜晚' ? 'moon-icon' : 'sun-icon'}`;
   updateTargetInfo();
 }
@@ -4721,6 +4805,12 @@ function bindEvents() {
     });
   }
   $('#pause-save-btn').addEventListener('click', () => saveLocal(false));
+  $('#pause-character-btn').addEventListener('click', showCharacterSelect);
+  $('#close-character-btn').addEventListener('click', closeCharacterSelect);
+  $('#character-options').addEventListener('click', (event) => {
+    const id = event.target.closest('[data-survival-character]')?.dataset.survivalCharacter;
+    if (id) selectSurvivalCharacter(id);
+  });
   $('#return-city-btn').addEventListener('click', returnToCity);
   $('#return-city-hud').addEventListener('click', returnToCity);
   $('#pause-export-btn').addEventListener('click', exportWhileSaving);
@@ -4877,7 +4967,7 @@ function bindEvents() {
       else if (state.ridingBoat) {
         exitBoat();
       } else if (state.inventory.heldItem()?.id === 'boat') placeBoat();
-      else if (state.inventory.heldItem()?.id === 'shield') {
+      else if (activeShieldStack()) {
         state.shieldBlocking = true;
         state.mining = false;
       } else if (state.inventory.heldItem()?.id === 'map') openMap();
@@ -4914,10 +5004,7 @@ function bindEvents() {
       setPointerLockFailed(false);
     } else if (state.gameStarted && !state.modal && !state.paused && !state.changingWorld) showPause();
   });
-  document.addEventListener('pointerlockerror', () => {
-    setPointerLockFailed(true);
-    notifyPointerLockFailure();
-  });
+  document.addEventListener('pointerlockerror', () => setPointerLockFailed(true));
   document.addEventListener('keydown', (event) => {
     if (event.target instanceof HTMLInputElement) return;
     if (event.code === 'F5') {
@@ -4940,12 +5027,6 @@ function bindEvents() {
       else openInventory(2);
       return;
     }
-    if (event.code === 'KeyJ' && !event.repeat && state.gameStarted && !state.paused) {
-      event.preventDefault();
-      if (state.modal === 'quest-log') closeModal();
-      else if (!state.modal) openQuestLog();
-      return;
-    }
     if (event.code === 'KeyM' && !event.repeat && state.gameStarted && !state.paused) {
       event.preventDefault();
       if (state.modal === 'map') closeModal();
@@ -4954,7 +5035,7 @@ function bindEvents() {
     }
     if (event.code === 'KeyF' && !event.repeat && state.gameStarted && !state.paused && (!state.modal || state.modal === 'inventory')) {
       event.preventDefault();
-      useSelectedFood();
+      cycleOffhand();
       return;
     }
     if (!state.gameStarted || state.paused || state.modal || state.survival.dead) return;
@@ -5091,8 +5172,20 @@ function animate() {
     }
   }
   const offhandSwing = player.moving && player.grounded ? Math.sin(player.bobPhase) * 0.018 : Math.sin(clock.elapsedTime * 2) * 0.003;
-  offhandView.position.set(0.56 + offhandSwing, -0.43 + Math.abs(offhandSwing) * 0.6, -0.78);
-  offhandView.visible = Boolean(state.inventory.offhand) && state.gameStarted && !state.paused && !state.modal;
+  offhandView.position.set(-0.56 + offhandSwing, -0.43 + Math.abs(offhandSwing) * 0.6, -0.78);
+  const offhand = state.inventory.offhand;
+  const shieldActive = offhand?.id === 'shield' || state.inventory.heldItem()?.id === 'shield';
+  const shieldBlocking = shieldActive && state.shieldBlocking;
+  const shieldAlpha = 1 - Math.exp(-delta * 18);
+  shieldView.position.x += ((shieldBlocking ? -0.16 : -0.56) - shieldView.position.x) * shieldAlpha;
+  shieldView.position.y += ((shieldBlocking ? -0.16 : -0.43) - shieldView.position.y) * shieldAlpha;
+  shieldView.position.z += ((shieldBlocking ? -0.58 : -0.78) - shieldView.position.z) * shieldAlpha;
+  shieldView.rotation.x += ((shieldBlocking ? 0 : 0.08) - shieldView.rotation.x) * shieldAlpha;
+  shieldView.rotation.y += ((shieldBlocking ? 0 : 0.28) - shieldView.rotation.y) * shieldAlpha;
+  shieldView.rotation.z += ((shieldBlocking ? 0 : 0.08) - shieldView.rotation.z) * shieldAlpha;
+  shieldView.scale.setScalar(shieldView.scale.x + ((shieldBlocking ? 0.95 : 0.72) - shieldView.scale.x) * shieldAlpha);
+  offhandView.visible = Boolean(offhand && offhand.id !== 'shield') && state.gameStarted && !state.paused && !state.modal;
+  shieldView.visible = shieldActive && state.gameStarted && !state.paused && !state.modal;
   renderer.render(scene, camera);
 }
 

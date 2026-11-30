@@ -629,13 +629,12 @@ class ColorLite {
 
 export function getItemIcon(id) {
   if (iconCache.has(id)) return iconCache.get(id);
-  const item = ITEMS[id];
+  const item = ITEMS[id] || { color: '#9aa7a0' };
   const canvas = document.createElement('canvas');
   canvas.width = 64;
   canvas.height = 64;
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
-  if (!item) return '';
 
   if (item.type === 'block' && id !== 'torch') {
     const base = item.color;
@@ -672,8 +671,10 @@ export function getItemIcon(id) {
       ctx.fillStyle = '#d58a42';
       ctx.fillRect(41, 40, 7, 3);
     } else if (['coal_ore', 'iron_ore', 'diamond_ore', 'emerald_ore'].includes(id)) {
-      ctx.fillStyle = id === 'coal_ore' ? '#25292b' : id === 'iron_ore' ? '#c69b7d' : id === 'emerald_ore' ? '#35d071' : '#53d8d0';
-      [[16, 30], [25, 39], [42, 29], [46, 39]].forEach(([x, y]) => ctx.fillRect(x, y, 5, 5));
+      ctx.fillStyle = id === 'coal_ore' ? '#25292b' : id === 'iron_ore' ? '#e0b89b' : id === 'emerald_ore' ? '#35d071' : '#53d8d0';
+      [[14, 27], [24, 37], [40, 26], [47, 38]].forEach(([x, y]) => ctx.fillRect(x, y, 8, 7));
+      ctx.fillStyle = 'rgba(255,255,255,.45)';
+      ctx.fillRect(15, 28, 3, 3); ctx.fillRect(41, 27, 3, 3);
     } else if (id === 'glass') {
       ctx.strokeStyle = '#dffbff';
       ctx.lineWidth = 2;
@@ -743,6 +744,34 @@ export function getItemIcon(id) {
     ctx.strokeRect(18, 18, 28, 25);
     ctx.fillStyle = '#b83f36';
     ctx.fillRect(29, 14, 6, 6);
+  } else if (id === 'crystal_round') {
+    for (const [x, y] of [[18, 16], [34, 10], [42, 28]]) {
+      polygon(ctx, [[x, y], [x + 7, y + 8], [x + 4, y + 23], [x - 3, y + 9]], '#79e4dc');
+      polygon(ctx, [[x, y], [x + 4, y + 8], [x + 4, y + 23]], '#3ba9a5');
+      ctx.fillStyle = '#d2fffa'; ctx.fillRect(x, y + 2, 2, 8);
+    }
+  } else if (id === 'medkit') {
+    polygon(ctx, [[18, 18], [32, 8], [47, 19], [43, 43], [32, 55], [20, 42]], '#83d6bd');
+    polygon(ctx, [[18, 18], [32, 27], [32, 55], [20, 42]], '#4b9f84');
+    polygon(ctx, [[32, 8], [47, 19], [32, 27]], '#c5f4df');
+    ctx.fillStyle = '#effff6'; ctx.fillRect(29, 18, 6, 24); ctx.fillRect(20, 27, 24, 6);
+  } else if (id === 'relic_fragment') {
+    polygon(ctx, [[14, 28], [29, 9], [39, 20], [49, 13], [44, 43], [27, 55]], '#c39af2');
+    polygon(ctx, [[14, 28], [27, 55], [29, 9]], '#8659b5');
+    polygon(ctx, [[29, 9], [49, 13], [44, 43]], '#e0c2ff');
+    ctx.fillStyle = '#f2e6ff'; ctx.fillRect(29, 15, 4, 18);
+  } else if (id === 'crystal_ore') {
+    polygon(ctx, [[12, 24], [27, 10], [50, 19], [54, 43], [34, 56], [10, 43]], '#667d7b');
+    polygon(ctx, [[19, 23], [30, 15], [43, 23], [39, 40], [28, 48], [18, 37]], '#72e2dc');
+    polygon(ctx, [[19, 23], [28, 48], [30, 15]], '#3b9f9b');
+    ctx.fillStyle = '#d3fffa'; ctx.fillRect(28, 18, 5, 13);
+  } else if (id === 'crystal_pistol' || id === 'crystal_rifle') {
+    const rifle = id === 'crystal_rifle';
+    ctx.fillStyle = '#3f4b50'; ctx.fillRect(rifle ? 8 : 14, 21, rifle ? 48 : 38, 13);
+    ctx.fillStyle = '#6d7d82'; ctx.fillRect(rifle ? 10 : 16, 20, rifle ? 40 : 30, 4);
+    ctx.fillStyle = '#5e4030'; ctx.fillRect(25, 33, 12, 22);
+    ctx.fillStyle = rifle ? '#b392f0' : '#79e4dc'; ctx.fillRect(rifle ? 34 : 31, 15, 18, 7);
+    if (rifle) { ctx.fillStyle = '#9b6a3e'; ctx.fillRect(12, 36, 20, 11); }
   } else if (item.type === 'tool') {
     const handle = '#85623e';
     const head = item.color;
@@ -763,10 +792,9 @@ export function getItemIcon(id) {
       ctx.fillStyle = '#bda77d';
       ctx.fillRect(22, 48, 25, 4);
     } else if (item.tool === 'shield') {
-      polygon(ctx, [[18, 12], [46, 12], [48, 38], [32, 54], [16, 38]], '#9a7046');
-      polygon(ctx, [[23, 18], [41, 18], [42, 35], [32, 46], [22, 35]], '#b7c3c5');
-      ctx.fillStyle = '#6f4d2e';
-      ctx.fillRect(30, 20, 4, 23);
+      polygon(ctx, [[18, 12], [46, 12], [48, 38], [32, 54], [16, 38]], '#c7d1d3');
+      polygon(ctx, [[23, 18], [41, 18], [42, 35], [32, 46], [22, 35]], '#7f9095');
+      ctx.fillStyle = '#e7bc62'; ctx.fillRect(29, 19, 6, 25); ctx.fillRect(20, 28, 24, 5);
     } else if (item.tool === 'pickaxe') {
       ctx.fillStyle = head;
       ctx.fillRect(12, 14, 40, 8);
@@ -1006,6 +1034,12 @@ export function getItemIcon(id) {
     ctx.fillStyle = '#d4d98a';
     ctx.fillRect(28, 20, 5, 20);
     ctx.fillRect(22, 28, 20, 4);
+  } else {
+    const base = item.color || '#9aa7a0';
+    polygon(ctx, [[16, 24], [32, 9], [49, 24], [43, 47], [32, 56], [20, 46]], base);
+    polygon(ctx, [[16, 24], [32, 35], [32, 56], [20, 46]], shadeColor(base, -30));
+    polygon(ctx, [[32, 9], [49, 24], [32, 35]], shadeColor(base, 28));
+    ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.fillRect(27, 17, 5, 13);
   }
   const url = canvas.toDataURL('image/png');
   iconCache.set(id, url);
